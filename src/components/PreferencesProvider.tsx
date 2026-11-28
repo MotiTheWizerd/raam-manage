@@ -103,6 +103,10 @@ export const useMotionExcluded = () =>
   usePreferencesStore((s) => s.motionFollow.excluded);
 export const useSetMotionExcluded = () =>
   usePreferencesStore((s) => s.setMotionExcluded);
+export const useMotionPinned = () =>
+  usePreferencesStore((s) => s.motionFollow.pinned);
+export const useSetMotionPinned = () =>
+  usePreferencesStore((s) => s.setMotionPinned);
 export const useFollowScreen = () =>
   usePreferencesStore((s) => s.followScreen);
 export const useSetFollowScreen = () =>

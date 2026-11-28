@@ -18,6 +18,7 @@ export type PreferencesActions = {
   clearSelectedResident: () => void;
   setLobbyMessagesDismissed: (signature: string) => void;
   setMotionExcluded: (id: string, excluded: boolean) => void;
+  setMotionPinned: (id: string, pinned: boolean) => void;
   setFollowScreen: (screen: string | null) => void;
 };
 
@@ -69,7 +70,22 @@ export function createPreferencesStore(
     setMotionExcluded: (id, excluded) =>
       set((s) => {
         const rest = s.motionFollow.excluded.filter((x) => x !== id);
-        return { motionFollow: { excluded: excluded ? [...rest, id] : rest } };
+        return {
+          motionFollow: {
+            excluded: excluded ? [...rest, id] : rest,
+            // Hiding a camera also unpins it — hidden wins.
+            pinned: excluded
+              ? s.motionFollow.pinned.filter((x) => x !== id)
+              : s.motionFollow.pinned,
+          },
+        };
+      }),
+    setMotionPinned: (id, pinned) =>
+      set((s) => {
+        const rest = s.motionFollow.pinned.filter((x) => x !== id);
+        return {
+          motionFollow: { ...s.motionFollow, pinned: pinned ? [...rest, id] : rest },
+        };
       }),
     setFollowScreen: (screen) => set({ followScreen: screen }),
   }));

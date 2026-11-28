@@ -41,9 +41,11 @@ export type Preferences = {
   // signature) the lobbyist hid. While the set is unchanged a refresh keeps it
   // tucked; a new or removed message changes the set and pops it open again.
   lobbyMessages: { dismissedSignature: string };
-  // Camera ids hidden from the /cameras motion-follow wall (a duplicate angle
-  // of the same room, or a camera that keeps picking the wrong view).
-  motionFollow: { excluded: string[] };
+  // The /cameras motion-follow wall. `excluded`: camera ids hidden from it (a
+  // duplicate angle of the same room, or a camera that keeps picking the wrong
+  // view). `pinned`: camera ids the lobbyist pinned — they stay on the wall
+  // playing even with no motion, and the tile cap never pushes them off.
+  motionFollow: { excluded: string[]; pinned: string[] };
   // The camera computer's screen the dock opens the follow wall on — the
   // physical monitor's id (see lib/follow-screen.ts). null = not picked yet.
   followScreen: string | null;
@@ -55,9 +57,13 @@ const DEFAULTS: Preferences = {
   tabLabels: {},
   selectedResident: null,
   lobbyMessages: { dismissedSignature: "" },
-  motionFollow: { excluded: [] },
+  motionFollow: { excluded: [], pinned: [] },
   followScreen: null,
 };
+
+function sanitizeIds(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : [];
+}
 
 function sanitizeLabels(value: unknown): Record<string, string> {
   if (!value || typeof value !== "object") return {};
@@ -113,9 +119,8 @@ function merge(stored: Partial<Preferences>): Preferences {
           : DEFAULTS.lobbyMessages.dismissedSignature,
     },
     motionFollow: {
-      excluded: Array.isArray(stored.motionFollow?.excluded)
-        ? stored.motionFollow.excluded.filter((id): id is string => typeof id === "string")
-        : DEFAULTS.motionFollow.excluded,
+      excluded: sanitizeIds(stored.motionFollow?.excluded),
+      pinned: sanitizeIds(stored.motionFollow?.pinned),
     },
     followScreen:
       typeof stored.followScreen === "string" ? stored.followScreen : DEFAULTS.followScreen,

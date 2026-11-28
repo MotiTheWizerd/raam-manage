@@ -1,6 +1,6 @@
 "use client";
 
-import { FunnelX, Maximize2, Minimize2, ScanEye, X } from "lucide-react";
+import { FunnelX, Maximize2, Minimize2, Pin, PinOff, ScanEye, X } from "lucide-react";
 import { useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import {
@@ -38,6 +38,9 @@ type Props = {
   onClose?: () => void;
   /** When provided (the motion-follow wall), a "hide from follow" button is shown. */
   onExclude?: () => void;
+  /** When provided (the motion-follow wall), a pin button: keep the tile on the wall. */
+  onTogglePin?: () => void;
+  pinned?: boolean;
   /** A strip under the picture (the motion-follow wall's event info). */
   footer?: ReactNode;
   /** Snapshot refresh interval. Slower for the multi-camera wall. */
@@ -63,6 +66,8 @@ export function CameraFeed({
   onToggleFullscreen,
   onClose,
   onExclude,
+  onTogglePin,
+  pinned = false,
   footer,
   refreshMs = REFRESH_MS,
   onDetectChange,
@@ -214,6 +219,27 @@ export function CameraFeed({
           className="flex shrink-0 items-center gap-1"
           onClick={(e) => e.stopPropagation()}
         >
+          {onTogglePin && (
+            <button
+              type="button"
+              onClick={onTogglePin}
+              aria-pressed={pinned}
+              aria-label={pinned ? "בטל נעיצה" : "נעץ במעקב"}
+              title={
+                pinned
+                  ? "בטל נעיצה — המצלמה תצא מהמעקב כשאין תנועה"
+                  : "נעץ — המצלמה תישאר במעקב גם בלי תנועה"
+              }
+              className={cn(
+                "rounded-md p-1 transition-colors hover:bg-white/10",
+                pinned
+                  ? "bg-amber-500/20 text-amber-300 hover:text-amber-200"
+                  : "text-zinc-400 hover:text-white"
+              )}
+            >
+              {pinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}
+            </button>
+          )}
           {onExclude && (
             <button
               type="button"

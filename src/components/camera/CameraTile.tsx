@@ -18,6 +18,8 @@ export function CameraTile({
   title,
   onSelect,
   onExclude,
+  pinned,
+  onTogglePin,
   footer,
   autoDetect,
   detectLite,
@@ -26,6 +28,9 @@ export function CameraTile({
   title: string;
   onSelect?: () => void;
   onExclude?: () => void;
+  /** The motion-follow wall's pin: keep this tile on the wall without motion. */
+  pinned?: boolean;
+  onTogglePin?: () => void;
   footer?: ReactNode;
   /** Object detection switched on from outside (the follow wall's button). */
   autoDetect?: boolean;
@@ -67,6 +72,8 @@ export function CameraTile({
         isFullscreen={isFullscreen}
         onToggleFullscreen={toggleFullscreen}
         onExclude={onExclude}
+        pinned={pinned}
+        onTogglePin={onTogglePin}
         footer={footer}
         refreshMs={WALL_REFRESH_MS}
         fill

@@ -1,12 +1,15 @@
 "use client";
 
-import { Car, ChevronDown, FunnelX, PawPrint, PersonStanding, ScanEye, X } from "lucide-react";
+import { Car, ChevronDown, FunnelX, PawPrint, PersonStanding, Pin, ScanEye, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 import { CameraTile } from "@/components/camera/CameraTile";
 import { LiveWallProvider } from "@/components/camera/LiveWall";
 import {
   useMotionExcluded,
+  useMotionPinned,
   useSetMotionExcluded,
+  useSetMotionPinned,
 } from "@/components/PreferencesProvider";
 import { cn } from "@/lib/cn";
 
@@ -55,9 +58,15 @@ const MOTION_MAX_TILES = 9;
 // (CameraFeed). HD on a wall of one or two cost too much decoding (2026-11-10).
 
 // Polls /api/motion (the cameras' own motion detection) and keeps the wall of
-// cameras that moved recently. Tiles keep their place in order of arrival so
-// the layout doesn't reshuffle under the viewer.
-function useMotionFollow(enabled: boolean, filters: MotionKind[], excluded: string[]) {
+// cameras that moved recently, plus the pinned ones (always on, quiet or not).
+// Tiles keep their place in order of arrival so the layout doesn't reshuffle
+// under the viewer.
+function useMotionFollow(
+  enabled: boolean,
+  filters: MotionKind[],
+  excluded: string[],
+  pinned: string[]
+) {
   const [active, setActive] = useState<ActiveMotion[]>([]);
   const [wall, setWall] = useState<string[]>([]);
   // Each camera's latest event, kept after it goes quiet (the lingering tiles).
@@ -105,29 +114,40 @@ function useMotionFollow(enabled: boolean, filters: MotionKind[], excluded: stri
     const now = Date.now();
     const seen = lastSeen.current;
     for (const m of active) seen.set(m.id, now);
+    const pins = pinned.filter((id) => !excluded.includes(id));
     setWall((prev) => {
-      const kept = prev.filter((id) => now - (seen.get(id) ?? 0) <= MOTION_LINGER_MS);
-      const added = active.map((m) => m.id).filter((id) => !kept.includes(id));
+      const kept = prev.filter(
+        (id) => pins.includes(id) || now - (seen.get(id) ?? 0) <= MOTION_LINGER_MS
+      );
+      const added = [...pins, ...active.map((m) => m.id)].filter(
+        (id, i, all) => !kept.includes(id) && all.indexOf(id) === i
+      );
       const next = [...kept, ...added];
-      // Over the cap: drop whichever has been quiet the longest.
+      // Over the cap: drop whichever unpinned tile has been quiet the longest.
+      // Pinned tiles are never pushed off (pins are capped at the same size).
       while (next.length > MOTION_MAX_TILES) {
-        let oldest = 0;
-        for (let i = 1; i < next.length; i++) {
-          if ((seen.get(next[i]) ?? 0) < (seen.get(next[oldest]) ?? 0)) oldest = i;
+        let oldest = -1;
+        for (let i = 0; i < next.length; i++) {
+          if (pins.includes(next[i])) continue;
+          if (oldest < 0 || (seen.get(next[i]) ?? 0) < (seen.get(next[oldest]) ?? 0)) {
+            oldest = i;
+          }
         }
+        if (oldest < 0) break;
         next.splice(oldest, 1);
       }
       return next.length === prev.length && next.every((id, i) => id === prev[i])
         ? prev
         : next;
     });
-  }, [active, enabled]);
+  }, [active, enabled, pinned, excluded]);
 
   return {
     // camera id -> what it's showing right now (absent = lingering, quiet)
     active: new Map(enabled ? active.map((m) => [m.id, m.kinds]) : []),
     // A just-hidden camera leaves the wall at once, not after its linger.
     wall: enabled ? wall.filter((id) => !excluded.includes(id)) : [],
+    pinned,
     info,
     now,
   };
@@ -137,7 +157,8 @@ function useMotionFollow(enabled: boolean, filters: MotionKind[], excluded: stri
 // list can sit on the page's title line while the grid fills the rest.
 export function useMotionWall(enabled: boolean, options: MotionWallOptions) {
   const excluded = useMotionExcluded();
-  return useMotionFollow(enabled, options.filters, excluded);
+  const pinned = useMotionPinned();
+  return useMotionFollow(enabled, options.filters, excluded, pinned);
 }
 
 export type MotionWallState = ReturnType<typeof useMotionWall>;
@@ -288,6 +309,9 @@ export function MotionChips({
                 kinds ? "animate-pulse bg-red-500" : "bg-zinc-500"
               )}
             />
+            {motion.pinned.includes(id) && (
+              <Pin className="size-3 shrink-0" aria-label="נעוצה" />
+            )}
             {nameOf(id)}
             {MOTION_FILTERS.filter((f) => kinds?.includes(f.kind)).map(({ kind, Icon }) => (
               <Icon key={kind} className="size-3.5" />
@@ -378,6 +402,18 @@ export function MotionWall({
   options: MotionWallOptions;
 }) {
   const setExcluded = useSetMotionExcluded();
+  const setPinned = useSetMotionPinned();
+
+  // 📌 on a tile: keep it on the wall, playing, even with no motion. At most
+  // the wall's size — beyond that nothing would be left for moving cameras.
+  const togglePin = (id: string) => {
+    const on = motion.pinned.includes(id);
+    if (!on && motion.pinned.length >= MOTION_MAX_TILES) {
+      toast.warning(`אפשר לנעוץ עד ${MOTION_MAX_TILES} מצלמות`, { id: "pin-cap" });
+      return;
+    }
+    setPinned(id, !on);
+  };
 
   if (motion.wall.length === 0) {
     return (
@@ -403,6 +439,8 @@ export function MotionWall({
             camId={id}
             title={nameOf(id)}
             onExclude={() => setExcluded(id, true)}
+            pinned={motion.pinned.includes(id)}
+            onTogglePin={() => togglePin(id)}
             autoDetect={options.wallDetect}
             detectLite
             footer={

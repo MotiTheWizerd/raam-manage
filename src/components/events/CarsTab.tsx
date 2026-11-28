@@ -35,6 +35,8 @@ import { cn } from "@/lib/cn";
 
 const AUTO_REFRESH_MS = 10000;
 const PAGE_SIZE = 10;
+// How long the lobbyist's own pick / panel work holds off auto-follow.
+const PIN_MS = 3 * 60_000;
 
 const SUB_TABS: TabItem[] = [
   { value: "history", label: "היסטוריה אחרונה" },
@@ -208,9 +210,12 @@ function PlateCrop({
 function CarDetails({
   row,
   onGuestChanged,
+  onInteract,
 }: {
   row: SlprCarEventRow | null;
   onGuestChanged: () => void;
+  /** Any click / key in the panel (React events bubble out of the gallery's portal too). */
+  onInteract: () => void;
 }) {
   const src = imageUrl(row?.imagePath ?? null);
   const [galleryOpen, setGalleryOpen] = useState(false);
@@ -301,7 +306,11 @@ function CarDetails({
   }
 
   return (
-    <aside className="rounded-lg border border-black/10 bg-black/[0.015] p-3 dark:border-white/10 dark:bg-white/[0.025]">
+    <aside
+      onPointerDownCapture={onInteract}
+      onKeyDownCapture={onInteract}
+      className="rounded-lg border border-black/10 bg-black/[0.015] p-3 dark:border-white/10 dark:bg-white/[0.025]"
+    >
       <div className="mb-3 flex items-center justify-between gap-3">
         <div>
           <h3 className="text-sm font-semibold">מידע בזמן אמת</h3>
@@ -731,6 +740,13 @@ export function CarsTab({ onUseForGuest }: CarsTabProps) {
   useEffect(() => {
     pageRef.current = page;
   }, [page]);
+  // Until when a new car must NOT take over the details panel. Bumped by any
+  // click/typing in the panel (incl. its gallery) or picking a row; after
+  // PIN_MS of quiet the panel follows new arrivals again.
+  const pinnedUntilRef = useRef(0);
+  const pinSelection = useCallback(() => {
+    pinnedUntilRef.current = Date.now() + PIN_MS;
+  }, []);
 
   // The rows actually rendered — filtered to בוטיק when the toggle is on.
   const visibleRows = useMemo(
@@ -765,8 +781,12 @@ export function CarsTab({ onUseForGuest }: CarsTabProps) {
       lastTopIdRef.current = newestId;
       setSelectedId((current) => {
         // A new car entered -> auto-jump the details to it, but only while
-        // viewing the live (first) page so we don't yank a user browsing history.
-        if (isNewCar && pageRef.current === 1) return newestId;
+        // viewing the live (first) page so we don't yank a user browsing history,
+        // and not while the lobbyist is working on a car (picked a row, typing a
+        // guest name, gallery open) — that would wipe what they were doing.
+        if (isNewCar && pageRef.current === 1 && Date.now() >= pinnedUntilRef.current) {
+          return newestId;
+        }
         // Otherwise keep the manual selection as long as it's still present.
         if (current && result.some((row) => row.id === current)) return current;
         return newestId;
@@ -1160,7 +1180,10 @@ export function CarsTab({ onUseForGuest }: CarsTabProps) {
                         <td className="px-3 py-2.5 text-center">
                           <button
                             type="button"
-                            onClick={() => setSelectedId(row.id)}
+                            onClick={() => {
+                              pinSelection();
+                              setSelectedId(row.id);
+                            }}
                             aria-label={`הצג פרטים עבור ${row.plate}`}
                             className={cn(
                               "inline-flex h-8 w-8 items-center justify-center rounded-md border transition-colors",
@@ -1192,7 +1215,7 @@ export function CarsTab({ onUseForGuest }: CarsTabProps) {
           )}
         </div>
 
-        <CarDetails row={selectedRow} onGuestChanged={load} />
+        <CarDetails row={selectedRow} onGuestChanged={load} onInteract={pinSelection} />
       </div>
       </div>
       )}

@@ -4,8 +4,9 @@ import { AnimatePresence, motion } from "framer-motion";
 import { Bell, BellOff, Car, PanelLeftClose, X } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getLatestCarEvent } from "@/app/events/cars-actions";
+import { getLatestCarEvent, type LatestCarEvent } from "@/app/events/cars-actions";
 import { cn } from "@/lib/cn";
+import { usePolling } from "@/lib/hooks/usePolling";
 
 const POLL_MS = 5000;
 const AUTO_DISMISS_MS = 12000;
@@ -159,51 +160,43 @@ export function NewCarNotifier() {
     return () => window.removeEventListener(CAR_TEST_EVENT, handler);
   }, [triggerTest]);
 
-  useEffect(() => {
-    let active = true;
+  // A GET (not the server action): actions from one tab run one at a time, so a
+  // slow SLPR read here used to stall the whole tab. Keeps polling in a hidden
+  // tab — the chime must still sound.
+  usePolling(async (isActive) => {
+    const res = await fetch("/api/cars/latest", { cache: "no-store" });
+    if (!res.ok) return;
+    const latest = (await res.json()) as LatestCarEvent | null;
+    if (!isActive() || !latest) return;
 
-    async function poll() {
-      try {
-        const latest = await getLatestCarEvent();
-        if (!active || !latest) return;
-
-        // First successful read establishes the baseline silently — existing
-        // cars must not pop just because the page loaded.
-        if (!baselinedRef.current) {
-          baselinedRef.current = true;
-          lastSeenIdRef.current = latest.id;
-          return;
-        }
-
-        const prev = lastSeenIdRef.current;
-        if (prev !== null && latest.id > prev) {
-          lastSeenIdRef.current = latest.id;
-          // Advance the baseline even when suppressed, so leaving the cars tab
-          // doesn't replay cars the lobbyist already watched there.
-          if (onCarsTabRef.current) return;
-
-          const key = ++keyRef.current;
-          const note: CarNotification = { key, ...latest };
-          setItems((cur) => [note, ...cur].slice(0, MAX_VISIBLE));
-          if (soundOnRef.current) playChime();
-          window.setTimeout(() => {
-            if (active) dismiss(key);
-          }, AUTO_DISMISS_MS);
-        } else if (prev === null) {
-          lastSeenIdRef.current = latest.id;
-        }
-      } catch {
-        // Transient SLPR/network hiccup — just try again next tick.
-      }
+    // First successful read establishes the baseline silently — existing
+    // cars must not pop just because the page loaded.
+    if (!baselinedRef.current) {
+      baselinedRef.current = true;
+      lastSeenIdRef.current = latest.id;
+      return;
     }
 
-    poll();
-    const intervalId = window.setInterval(poll, POLL_MS);
-    return () => {
-      active = false;
-      window.clearInterval(intervalId);
-    };
-  }, [dismiss]);
+    const prev = lastSeenIdRef.current;
+    if (prev !== null && latest.id > prev) {
+      lastSeenIdRef.current = latest.id;
+      // Advance the baseline even when suppressed, so leaving the cars tab
+      // doesn't replay cars the lobbyist already watched there.
+      if (onCarsTabRef.current) return;
+
+      const key = ++keyRef.current;
+      const note: CarNotification = { key, ...latest };
+      setItems((cur) => [note, ...cur].slice(0, MAX_VISIBLE));
+      if (soundOnRef.current) playChime();
+      window.setTimeout(() => {
+        if (isActive()) dismiss(key);
+      }, AUTO_DISMISS_MS);
+    } else if (prev === null) {
+      lastSeenIdRef.current = latest.id;
+    }
+    // A failed tick (SLPR/network hiccup) throws into usePolling, which just
+    // waits for the next one.
+  }, POLL_MS);
 
   const renderCard = (n: CarNotification) => {
     const approved = isApproved(n.status);

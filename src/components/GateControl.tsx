@@ -18,17 +18,12 @@ import { toast } from "sonner";
 import {
   activateEmergencyOpen,
   clearEmergencyOpen,
-  getDoorHold,
   holdDoorOpen,
   openDoor,
   releaseDoorHold,
+  type DoorHoldResult,
 } from "@/app/doors/actions";
-import {
-  getFollowScreen,
-  getFollowScreens,
-  hideFollowScreen,
-  showFollowScreen,
-} from "@/app/follow/actions";
+import { getFollowScreens, hideFollowScreen, showFollowScreen } from "@/app/follow/actions";
 import { openGate } from "@/app/gates/actions";
 import { useEmergency } from "@/components/EmergencyProvider";
 import { GateLiveView } from "@/components/GateLiveView";
@@ -37,6 +32,7 @@ import { useFollowScreen, useSetFollowScreen } from "@/components/PreferencesPro
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { cn } from "@/lib/cn";
 import type { FollowScreenState, Screen } from "@/lib/follow-screen";
+import { usePolling } from "@/lib/hooks/usePolling";
 
 type Gate = { id: "upper" | "lower"; name: string; short: string };
 
@@ -168,41 +164,36 @@ export function GateControl() {
 
   // Keep the held-open indicator honest — poll the live door state so it also
   // reflects a hold set elsewhere (the GeoVision GUI) or one still active after
-  // a page refresh.
-  useEffect(() => {
-    let alive = true;
-    async function check() {
-      const r = await getDoorHold("lobby");
-      if (alive && r.ok) setLobbyHeld(!!r.held);
-    }
-    void check();
-    const timer = setInterval(check, 15000);
-    return () => {
-      alive = false;
-      clearInterval(timer);
-    };
-  }, []);
+  // a page refresh. GETs (not server actions) so a slow door controller can't
+  // hold up the tab's other actions; paused while the tab is hidden.
+  usePolling(
+    async (isActive) => {
+      const res = await fetch("/api/doors/status?door=lobby", { cache: "no-store" });
+      if (!res.ok) return;
+      const r = (await res.json()) as DoorHoldResult;
+      if (isActive() && r.ok) setLobbyHeld(!!r.held);
+    },
+    15000,
+    { pauseWhenHidden: true }
+  );
 
   // Keep the camera button honest — the wall may be opened from the other
   // lobby PC, or closed on the camera computer itself (Alt+F4).
-  useEffect(() => {
-    let alive = true;
-    async function check() {
-      const state = await getFollowScreen();
+  usePolling(
+    async (isActive) => {
+      const res = await fetch("/api/follow/screen", { cache: "no-store" });
+      if (!res.ok) return;
+      const state = (await res.json()) as FollowScreenState | null;
       // Same open/screen as before → keep the old object (no re-render).
-      if (alive && state) {
+      if (isActive() && state) {
         setFollowWin((prev) =>
           prev && prev.open === state.open && prev.screen === state.screen ? prev : state
         );
       }
-    }
-    void check();
-    const timer = setInterval(check, 15000);
-    return () => {
-      alive = false;
-      clearInterval(timer);
-    };
-  }, []);
+    },
+    15000,
+    { pauseWhenHidden: true }
+  );
 
   async function showFollow(screenId: string) {
     if (followBusy) return;

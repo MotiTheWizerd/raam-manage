@@ -2,11 +2,12 @@
 
 import { AnimatePresence, motion } from "framer-motion";
 import { Loader2, PhoneCall, PhoneOff, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useRef, useState } from "react";
 import { hangUpIntercomCall } from "@/app/intercom/actions";
 import { CameraTile } from "@/components/camera/CameraTile";
 import { DoorKey } from "@/components/intercom/IntercomWall";
 import { cn } from "@/lib/cn";
+import { usePolling } from "@/lib/hooks/usePolling";
 import type { AutoOpen, IntercomCall } from "@/lib/intercom-calls";
 import { useIntercomLive } from "@/lib/store/intercom-live-store";
 
@@ -60,50 +61,38 @@ export function IntercomCallPopup() {
   const [now, setNow] = useState(0); // server clock at the last poll
   const [dismissed, setDismissed] = useState<Set<string>>(new Set());
 
-  useEffect(() => {
-    let active = true;
-    let timer: number | undefined;
-    // Last payloads applied: an idle poll (no calls, same auto-open) changes
-    // nothing, so it mustn't re-render this or the intercom page every second.
-    let lastCalls = "";
-    let lastAutoOpen = "";
-    async function poll() {
-      try {
-        const res = await fetch("/api/intercom/calls", { cache: "no-store" });
-        if (!res.ok) return;
-        const data = (await res.json()) as {
-          now: number;
-          calls: IntercomCall[];
-          autoOpen: AutoOpen | null;
-        };
-        if (!active) return;
-        const callsJson = JSON.stringify(data.calls);
-        if (callsJson !== lastCalls) {
-          lastCalls = callsJson;
-          setCalls(data.calls);
-        }
-        // The clock only matters while a call is on screen.
-        if (data.calls.length > 0) setNow(data.now);
-        const autoOpenJson = JSON.stringify(data.autoOpen);
-        if (autoOpenJson !== lastAutoOpen) {
-          lastAutoOpen = autoOpenJson;
-          useIntercomLive.setState({ autoOpen: data.autoOpen });
-        }
-      } catch {
-        /* transient hiccup — retry next tick */
+  // Last payloads applied: an idle poll (no calls, same auto-open) changes
+  // nothing, so it mustn't re-render this or the intercom page every second.
+  const lastCallsRef = useRef("");
+  const lastAutoOpenRef = useRef("");
+  // Paused while the tab is hidden (nobody can see the popup); polls at once
+  // when the tab is shown again, so a ringing call appears right away.
+  usePolling(
+    async (isActive) => {
+      const res = await fetch("/api/intercom/calls", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        now: number;
+        calls: IntercomCall[];
+        autoOpen: AutoOpen | null;
+      };
+      if (!isActive()) return;
+      const callsJson = JSON.stringify(data.calls);
+      if (callsJson !== lastCallsRef.current) {
+        lastCallsRef.current = callsJson;
+        setCalls(data.calls);
       }
-    }
-    // A timeout chain, not setInterval: a slow reply never stacks a second poll.
-    async function loop() {
-      await poll();
-      if (active) timer = window.setTimeout(loop, POLL_MS);
-    }
-    void loop();
-    return () => {
-      active = false;
-      window.clearTimeout(timer);
-    };
-  }, []);
+      // The clock only matters while a call is on screen.
+      if (data.calls.length > 0) setNow(data.now);
+      const autoOpenJson = JSON.stringify(data.autoOpen);
+      if (autoOpenJson !== lastAutoOpenRef.current) {
+        lastAutoOpenRef.current = autoOpenJson;
+        useIntercomLive.setState({ autoOpen: data.autoOpen });
+      }
+    },
+    POLL_MS,
+    { pauseWhenHidden: true }
+  );
 
   // Once the door opened, the lobbyist only needs to know that: a short green
   // "opened", then gone — even if the tablet is still finishing the call.

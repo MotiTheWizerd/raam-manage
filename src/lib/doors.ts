@@ -181,10 +181,24 @@ export type DoorResult = { ok: boolean; error?: string };
 //   CLEAR_FORCE_LOCKUNLOCK  clear a force-lock/unlock → back to the card schedule
 type DoorOperation = "UNLOCK_DOOR" | "FORCE_UNLOCK" | "CLEAR_FORCE_LOCKUNLOCK";
 
-// Sends ONE DOOR_OPERATION to a door. Re-authenticates once and retries if the
-// first attempt fails (covers an expired session) — safe because a failed first
-// attempt means nothing changed at the door.
+// Sends ONE DOOR_OPERATION to a door and drops the cached device tree before and
+// after, so the next status read reflects the operation.
 async function runDoorOperation(
+  door: DoorDef,
+  operation: DoorOperation
+): Promise<DoorResult> {
+  invalidateDeviceTree();
+  try {
+    return await sendDoorOperation(door, operation);
+  } finally {
+    invalidateDeviceTree();
+  }
+}
+
+// Re-authenticates once and retries if the first attempt fails (covers an
+// expired session) — safe because a failed first attempt means nothing changed
+// at the door.
+async function sendDoorOperation(
   door: DoorDef,
   operation: DoorOperation
 ): Promise<DoorResult> {
@@ -295,9 +309,41 @@ type DeviceTree = {
   }>;
 };
 
-// One GET_ALL_DEVICES read of the whole controller tree (re-auth + retry once).
-// Shared by the single-door and all-doors status reads.
+// Short shared cache of the tree. The emergency status and the lobby hold
+// indicator both poll it every 15 s from every open tab; one read serves them
+// all for TREE_TTL_MS, and callers arriving together share the read in flight.
+// Every door operation drops it (bumping the generation, so a read already in
+// flight can't store a pre-operation tree), keeping post-action reads fresh.
+const TREE_TTL_MS = 5000;
+let treeCache: { at: number; tree: DeviceTree } | null = null;
+let treeInFlight: Promise<DeviceTree | null> | null = null;
+let treeGeneration = 0;
+
+function invalidateDeviceTree() {
+  treeGeneration++;
+  treeCache = null;
+  treeInFlight = null;
+}
+
 async function fetchDeviceTree(): Promise<DeviceTree | null> {
+  if (treeCache && Date.now() - treeCache.at < TREE_TTL_MS) return treeCache.tree;
+  if (treeInFlight) return treeInFlight;
+
+  const generation = treeGeneration;
+  const read = readDeviceTree().then((tree) => {
+    if (generation === treeGeneration) {
+      if (tree) treeCache = { at: Date.now(), tree };
+      treeInFlight = null;
+    }
+    return tree;
+  });
+  treeInFlight = read;
+  return read;
+}
+
+// One GET_ALL_DEVICES read of the whole controller tree (re-auth + retry once).
+// Shared by the single-door and all-doors status reads (via fetchDeviceTree).
+async function readDeviceTree(): Promise<DeviceTree | null> {
   for (let attempt = 0; attempt < 2; attempt++) {
     let s: Session;
     try {

@@ -3,8 +3,9 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { Bell, BellOff, ScanFace, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getLatestFaceEvent } from "@/app/settings/face-actions";
+import type { LatestFaceEvent } from "@/app/settings/face-actions";
 import { cn } from "@/lib/cn";
+import { usePolling } from "@/lib/hooks/usePolling";
 
 const POLL_MS = 4000;
 const AUTO_DISMISS_MS = 10000;
@@ -80,47 +81,36 @@ export function FaceNotifier() {
     setItems((prev) => prev.filter((n) => n.key !== key));
   }, []);
 
-  useEffect(() => {
-    let active = true;
+  // A GET, not a server action, so it never queues behind the tab's other
+  // actions. Keeps polling in a hidden tab — the chime must still sound.
+  usePolling(async (isActive) => {
+    const res = await fetch("/api/face/latest", { cache: "no-store" });
+    if (!res.ok) return;
+    const latest = (await res.json()) as LatestFaceEvent | null;
+    if (!isActive() || !latest) return;
 
-    async function poll() {
-      try {
-        const latest = await getLatestFaceEvent();
-        if (!active || !latest) return;
-
-        // First read sets the baseline silently — don't pop for prior entries.
-        if (!baselinedRef.current) {
-          baselinedRef.current = true;
-          lastSeenIdRef.current = latest.id;
-          return;
-        }
-
-        const prev = lastSeenIdRef.current;
-        if (prev !== null && latest.id > prev) {
-          lastSeenIdRef.current = latest.id;
-          const key = ++keyRef.current;
-          setItems((cur) =>
-            [{ key, id: latest.id, name: latest.name }, ...cur].slice(0, MAX_VISIBLE)
-          );
-          if (soundOnRef.current) playChime();
-          window.setTimeout(() => {
-            if (active) dismiss(key);
-          }, AUTO_DISMISS_MS);
-        } else if (prev === null) {
-          lastSeenIdRef.current = latest.id;
-        }
-      } catch {
-        /* transient hiccup — retry next tick */
-      }
+    // First read sets the baseline silently — don't pop for prior entries.
+    if (!baselinedRef.current) {
+      baselinedRef.current = true;
+      lastSeenIdRef.current = latest.id;
+      return;
     }
 
-    poll();
-    const intervalId = window.setInterval(poll, POLL_MS);
-    return () => {
-      active = false;
-      window.clearInterval(intervalId);
-    };
-  }, [dismiss]);
+    const prev = lastSeenIdRef.current;
+    if (prev !== null && latest.id > prev) {
+      lastSeenIdRef.current = latest.id;
+      const key = ++keyRef.current;
+      setItems((cur) =>
+        [{ key, id: latest.id, name: latest.name }, ...cur].slice(0, MAX_VISIBLE)
+      );
+      if (soundOnRef.current) playChime();
+      window.setTimeout(() => {
+        if (isActive()) dismiss(key);
+      }, AUTO_DISMISS_MS);
+    } else if (prev === null) {
+      lastSeenIdRef.current = latest.id;
+    }
+  }, POLL_MS);
 
   return (
     <div className="pointer-events-none flex w-full flex-col gap-2.5">

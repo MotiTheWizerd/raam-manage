@@ -49,6 +49,28 @@ function toRegisteredOwner(row: SlprRawLogRow): RegisteredOwner | null {
  */
 export async function getLatestCarEvent(): Promise<LatestCarEvent | null> {
   if (!isSlprConfigured()) return null;
+  // Every open tab polls this every 5 s and each read is a fresh MySQL
+  // connection to the lobby PC — share one read across them for a few seconds
+  // (callers arriving together share the read in flight).
+  if (latestCache && Date.now() - latestCache.at < LATEST_TTL_MS) return latestCache.value;
+  if (!latestInFlight) {
+    latestInFlight = readLatestCarEvent()
+      .then((value) => {
+        latestCache = { at: Date.now(), value };
+        return value;
+      })
+      .finally(() => {
+        latestInFlight = null;
+      });
+  }
+  return latestInFlight;
+}
+
+const LATEST_TTL_MS = 3000;
+let latestCache: { at: number; value: LatestCarEvent | null } | null = null;
+let latestInFlight: Promise<LatestCarEvent | null> | null = null;
+
+async function readLatestCarEvent(): Promise<LatestCarEvent | null> {
   const rows = await querySlpr<SlprRawLogRow>(
     `SELECT
        l.ID, l.LP, l.LOG_DATE, l.STATUS, l.CAM_ID, l.DURATION, l.FILE, l.Customer_Id,

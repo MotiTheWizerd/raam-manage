@@ -1,5 +1,6 @@
 import { getCurrentUser } from "@/lib/auth";
 import { fetchCameraSnapshot } from "@/lib/camera";
+import { cameraRtspUrl } from "@/lib/camera-rtsp";
 import { fleetRtspUrl, getFleetCamera } from "@/lib/fleet-cameras";
 import { getCamera, getGate } from "@/lib/gates";
 
@@ -34,6 +35,13 @@ async function fetchRtspFrame(rtspUrl: string): Promise<Response> {
 //
 // Accepts ?cam=<CameraId> (curated entrance cameras + the discovered fleet, e.g.
 // net-152 / dvr-24 / rtsp-180) or the legacy ?gate=<GateId> (a gate's live view).
+//
+// ?lite=1 — a tile, not fullscreen: a Hikvision RTSP camera (the intercom
+// panels, the .100 NVR channels) sends its sub stream instead — 704×576 at
+// ~55-85 KB vs the panels' 1280×720 at ~115-180 KB (an NVR channel: ~90 KB vs
+// ~490 KB at 1080p), measured 2026-11-29. The panels' ISAPI picture can't be
+// shrunk (videoResolutionWidth → 400; channel 102 → the same 1280×720), so
+// ISAPI cameras are left as they were.
 export async function GET(request: Request) {
   const user = await getCurrentUser();
   if (!user) return new Response("Unauthorized", { status: 401 });
@@ -41,12 +49,16 @@ export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
   const camId = params.get("cam");
   const gateId = params.get("gate");
+  const lite = params.get("lite") === "1";
 
   // RTSP fleet camera → decode a frame via the vision service.
   const fleetCam = camId ? getFleetCamera(camId) : undefined;
   if (fleetCam) {
     const rtspUrl = fleetRtspUrl(fleetCam);
-    if (rtspUrl) return fetchRtspFrame(rtspUrl);
+    if (rtspUrl) {
+      // Single-stream sources (Easy-Rtsp, the SDK elevators) come back unchanged.
+      return fetchRtspFrame((lite && cameraRtspUrl(fleetCam.id, "sub")) || rtspUrl);
+    }
   }
 
   // Otherwise an ISAPI HTTP snapshot (curated camera, gate camera, or an ISAPI

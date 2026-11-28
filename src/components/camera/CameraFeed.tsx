@@ -1,7 +1,8 @@
 "use client";
 
 import { FunnelX, Maximize2, Minimize2, ScanEye, X } from "lucide-react";
-import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { toast } from "sonner";
 import {
   DETECT_STATUS_LABEL,
   DetectView,
@@ -9,8 +10,22 @@ import {
 } from "@/components/camera/DetectView";
 import { LiveWallContext } from "@/components/camera/LiveWall";
 import { cn } from "@/lib/cn";
+import {
+  MAX_DETECT_TILES,
+  claimDetectSlot,
+  detectSlotFree,
+  releaseDetectSlot,
+  useDetectSlots,
+} from "@/lib/store/detect-slots-store";
 
 const REFRESH_MS = 400;
+
+// One toast however many windows were refused at once (the wall's global button).
+function toastDetectCap() {
+  toast.warning(`אפשר להפעיל זיהוי על עד ${MAX_DETECT_TILES} מצלמות במקביל`, {
+    id: "detect-cap",
+  });
+}
 
 type Props = {
   camId: string;
@@ -64,7 +79,12 @@ export function CameraFeed({
     setPrevAuto(autoDetect);
     setManualDetect(null);
   }
-  const detect = manualDetect ?? autoDetect;
+  const wantDetect = manualDetect ?? autoDetect;
+  // Detection runs only while this window holds one of the page's few slots
+  // (detect-slots-store); with none free, switching it on is refused (toast).
+  const slotId = useId();
+  const holdsSlot = useDetectSlots((s) => s.holders.includes(slotId));
+  const detect = wantDetect && holdsSlot;
   const [detectStatus, setDetectStatus] = useState<DetectStatus>("starting");
   // Boxes on screen. Until then (a camera's stream can take seconds to start)
   // and after a failure, the plain live picture stays up.
@@ -76,6 +96,42 @@ export function CameraFeed({
   const liveHd = (liveWall?.hd ?? false) || isFullscreen;
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [liveReady, setLiveReady] = useState(false);
+  // Snapshots: a window ~600 px wide gets the light picture (see /api/gate-cam's
+  // ?lite=1); fullscreen keeps the full resolution.
+  const snapLite = !isFullscreen;
+
+  // Hold a detection slot while detection is wanted; give it back when it's
+  // turned off or the window goes. Refused (all taken — e.g. the wall's global
+  // button on more tiles than fit): this window stays off. Said so when it was
+  // just switched on, not when a tile joins a wall that's already detecting.
+  const mounted = useRef(false);
+  useEffect(() => {
+    if (!wantDetect) return;
+    if (!claimDetectSlot(slotId) && mounted.current) toastDetectCap();
+    return () => releaseDetectSlot(slotId);
+  }, [wantDetect, slotId]);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const toggleDetect = () => {
+    if (detect) {
+      setManualDetect(false);
+      return;
+    }
+    // Turning it on. Already wanted (the global button's tile, refused while
+    // the slots were full): take a slot now — the effect above gives it back.
+    // Otherwise the effect claims it once the choice lands.
+    const ok = wantDetect ? claimDetectSlot(slotId) : detectSlotFree();
+    if (!ok) {
+      toastDetectCap();
+      return;
+    }
+    setManualDetect(true);
+  };
 
   // Pause snapshot polling while the tab is hidden — otherwise a wall of
   // cameras keeps hammering the hardware in the background.
@@ -98,7 +154,7 @@ export function CameraFeed({
     // Load each frame into an offscreen Image and only swap it in once it has
     // decoded — no blank flicker between refreshes.
     const loadNext = () => {
-      const next = `/api/gate-cam?cam=${camId}&t=${Date.now()}`;
+      const next = `/api/gate-cam?cam=${camId}${snapLite ? "&lite=1" : ""}&t=${Date.now()}`;
       const img = new Image();
       img.onload = () => {
         if (!active) return;
@@ -118,7 +174,7 @@ export function CameraFeed({
       active = false;
       clearTimeout(timer);
     };
-  }, [camId, detectLive, docVisible, refreshMs, liveWall]);
+  }, [camId, detectLive, docVisible, refreshMs, liveWall, snapLite]);
 
   useEffect(() => {
     if (!liveOn || !liveWall) return;
@@ -171,7 +227,7 @@ export function CameraFeed({
           )}
           <button
             type="button"
-            onClick={() => setManualDetect(!detect)}
+            onClick={toggleDetect}
             aria-label={detect ? "כבה זיהוי אובייקטים" : "הפעל זיהוי אובייקטים"}
             title={detect ? "כבה זיהוי אובייקטים" : "הפעל זיהוי אובייקטים"}
             className={cn(

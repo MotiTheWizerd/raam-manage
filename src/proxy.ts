@@ -32,11 +32,17 @@ export function proxy(request: NextRequest) {
     headers.set(BARE_HEADER, "1");
     res = NextResponse.next({ request: { headers } });
   }
-  // Sliding refresh: re-stamp the session cookie's lifetime on every authed
-  // request so an already-open session also becomes persistent and survives
+  // Sliding refresh: re-stamp the session cookie's lifetime on authed page
+  // loads so an already-open session also becomes persistent and survives
   // browser/Windows restarts (otherwise a stale tab's red door/gate buttons
   // return "לא מחובר" until a full reload). See session-config.ts.
-  if (hasSession) {
+  //
+  // NOT on server actions or RSC fetches: a cookie set during a server action
+  // makes Next mark it as "revalidated", so every background poll (~40/min)
+  // forced a full refetch + re-render of the whole page, on client and server.
+  const isBackground =
+    request.headers.has("next-action") || request.headers.has("rsc");
+  if (hasSession && !isBackground) {
     res.cookies.set(SESSION_COOKIE_NAME, session.value, {
       httpOnly: true,
       sameSite: "lax",

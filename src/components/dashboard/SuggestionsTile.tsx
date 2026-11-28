@@ -54,7 +54,7 @@ export function SuggestionsTile({
           אין הצעות עדיין
         </div>
       ) : (
-        <ResponsiveContainer width="100%" height={140}>
+        <ResponsiveContainer width="100%" height={140} debounce={150}>
           <BarChart
             data={chartData}
             layout="vertical"

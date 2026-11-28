@@ -34,7 +34,7 @@ export function ActivityTimelineTile({
       delay={delay}
       className="h-72"
     >
-      <ResponsiveContainer width="100%" height={210}>
+      <ResponsiveContainer width="100%" height={210} debounce={150}>
         <AreaChart
           data={data.series}
           margin={{ top: 4, right: 8, left: 0, bottom: 0 }}

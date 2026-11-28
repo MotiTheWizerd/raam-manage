@@ -29,7 +29,7 @@ export function PackagesWaitingTile({
       delay={delay}
       className="h-56"
     >
-      <ResponsiveContainer width="100%" height={150}>
+      <ResponsiveContainer width="100%" height={150} debounce={150}>
         <BarChart data={data.series} margin={{ top: 4, right: 8, left: 0, bottom: 0 }}>
           <CartesianGrid strokeDasharray="3 3" stroke="currentColor" opacity={0.08} />
           <XAxis

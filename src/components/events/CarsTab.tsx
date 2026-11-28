@@ -48,6 +48,17 @@ function formatCamera(cameraId: number | null): string {
   return `מצלמה ${cameraId}`;
 }
 
+/**
+ * "מאושר" — the parking system already knows this car (resident / registered).
+ * Same rule as the status pill. Approved cars can't be made guests: the
+ * lobbyist kept tapping the wrong (approved) row by mistake.
+ */
+function isApproved(status: string): boolean {
+  return Boolean(status) && status.toUpperCase() !== "INVALID";
+}
+
+const APPROVED_NO_GUEST = "רכב מאושר — לא ניתן לרשום כאורח";
+
 function statusClassName(status: string): string {
   return status.toUpperCase() === "VALID"
     ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/30 dark:text-emerald-300"
@@ -409,6 +420,7 @@ function CarDetails({
         plate={row.plate}
         guest={row.guest}
         visit={row.visit}
+        addDisabledReason={isApproved(row.status) ? APPROVED_NO_GUEST : null}
         onChanged={onGuestChanged}
       />
 
@@ -529,9 +541,14 @@ function PlateLookupCard({
           <button
             type="button"
             onClick={() => onUseForGuest(result.plate, result.guest?.guestName)}
-            title="רישום חניית אורח עם רישוי זה"
+            disabled={Boolean(result.registeredCar)}
+            title={
+              result.registeredCar
+                ? APPROVED_NO_GUEST
+                : "רישום חניית אורח עם רישוי זה"
+            }
             aria-label={`רישום חניית אורח עם רישוי ${result.plate}`}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-black/10 transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-700 dark:border-white/10 dark:hover:border-red-900 dark:hover:bg-red-950/40 dark:hover:text-red-300"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-black/10 transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-700 disabled:cursor-not-allowed disabled:opacity-40 dark:border-white/10 dark:hover:border-red-900 dark:hover:bg-red-950/40 dark:hover:text-red-300"
           >
             <UserRoundPlus size={16} />
           </button>
@@ -1128,9 +1145,13 @@ export function CarsTab({ onUseForGuest }: CarsTabProps) {
                             onClick={() =>
                               onUseForGuest(row.plate, row.guest?.guestName)
                             }
-                            disabled={!row.plate}
+                            disabled={!row.plate || isApproved(row.status)}
                             aria-label={`רישום חניית אורח עם רישוי ${row.plate}`}
-                            title="רישום חניית אורח עם רישוי זה"
+                            title={
+                              isApproved(row.status)
+                                ? APPROVED_NO_GUEST
+                                : "רישום חניית אורח עם רישוי זה"
+                            }
                             className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-black/10 transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-700 disabled:cursor-not-allowed disabled:opacity-40 dark:border-white/10 dark:hover:border-red-900 dark:hover:bg-red-950/40 dark:hover:text-red-300"
                           >
                             <UserRoundPlus size={16} />

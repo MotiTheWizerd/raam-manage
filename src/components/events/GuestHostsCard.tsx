@@ -28,12 +28,15 @@ export function GuestHostsCard({
   plate,
   guest,
   visit,
+  addDisabledReason = null,
   onChanged,
 }: {
   eventId: number;
   plate: string;
   guest: RecognizedGuest | null;
   visit: GuestVisit | null;
+  /** When set (e.g. an approved car), adding a host is off and this shows. */
+  addDisabledReason?: string | null;
   onChanged: () => void;
 }) {
   const resident = useSelectedResident();
@@ -108,7 +111,10 @@ export function GuestHostsCard({
     onChanged();
   }
 
-  if (!plate) return null;
+  // Nothing to show or do: no plate, or an approved car that isn't a guest.
+  // (An approved car that already IS a guest still shows, so a mistaken link
+  // can be removed.)
+  if (!plate || (addDisabledReason && !guest)) return null;
 
   return (
     <div className="mb-3 rounded-md border border-orange-200 bg-orange-50 px-3 py-2 text-xs dark:border-orange-900 dark:bg-orange-950/30">
@@ -217,6 +223,11 @@ export function GuestHostsCard({
         </div>
       )}
 
+      {addDisabledReason ? (
+        <div className="mt-2 border-t border-orange-200 pt-2 opacity-60 dark:border-orange-900">
+          {addDisabledReason}
+        </div>
+      ) : (
       <div
         className={
           guest
@@ -256,6 +267,7 @@ export function GuestHostsCard({
           {alreadyHost ? "כבר אורח של הדייר" : "הוסף כאורח"}
         </Button>
       </div>
+      )}
     </div>
   );
 }

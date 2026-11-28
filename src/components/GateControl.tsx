@@ -189,7 +189,12 @@ export function GateControl() {
     let alive = true;
     async function check() {
       const state = await getFollowScreen();
-      if (alive && state) setFollowWin(state);
+      // Same open/screen as before → keep the old object (no re-render).
+      if (alive && state) {
+        setFollowWin((prev) =>
+          prev && prev.open === state.open && prev.screen === state.screen ? prev : state
+        );
+      }
     }
     void check();
     const timer = setInterval(check, 15000);

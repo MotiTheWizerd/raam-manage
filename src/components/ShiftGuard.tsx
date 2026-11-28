@@ -44,6 +44,21 @@ function activeBoundary(now: number): number | null {
   return null;
 }
 
+// Ms until the next warning window opens (its changeover minus WARN_MS).
+function msUntilNextWindow(now: number): number {
+  const d = new Date(now);
+  let best = Infinity;
+  for (let off = 0; off <= 1; off++) {
+    for (const { h, m } of SHIFT_BOUNDARIES) {
+      const start =
+        new Date(d.getFullYear(), d.getMonth(), d.getDate() + off, h, m, 0, 0).getTime() -
+        WARN_MS;
+      if (start > now) best = Math.min(best, start - now);
+    }
+  }
+  return best;
+}
+
 function format(ms: number): string {
   const total = Math.max(0, Math.ceil(ms / 1000));
   const mm = Math.floor(total / 60);
@@ -60,9 +75,20 @@ export function ShiftGuard({ loginAt }: { loginAt: number | null }) {
   const firedRef = useRef(false);
   const formRef = useRef<HTMLFormElement>(null);
 
+  // Tick every second only inside a changeover window (the countdown). The
+  // rest of the day (~93%) sleep until the next window opens — capped at a
+  // minute so a sleeping PC or a clock change can't overshoot it.
   useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(id);
+    let id: number | undefined;
+    const tick = () => {
+      const t = Date.now();
+      setNow(t);
+      const delay =
+        activeBoundary(t) !== null ? 1000 : Math.min(msUntilNextWindow(t), 60_000);
+      id = window.setTimeout(tick, delay);
+    };
+    id = window.setTimeout(tick, 1000);
+    return () => window.clearTimeout(id);
   }, []);
 
   const boundary = activeBoundary(now);

@@ -62,6 +62,11 @@ export function IntercomCallPopup() {
 
   useEffect(() => {
     let active = true;
+    let timer: number | undefined;
+    // Last payloads applied: an idle poll (no calls, same auto-open) changes
+    // nothing, so it mustn't re-render this or the intercom page every second.
+    let lastCalls = "";
+    let lastAutoOpen = "";
     async function poll() {
       try {
         const res = await fetch("/api/intercom/calls", { cache: "no-store" });
@@ -72,18 +77,31 @@ export function IntercomCallPopup() {
           autoOpen: AutoOpen | null;
         };
         if (!active) return;
-        setNow(data.now);
-        setCalls(data.calls);
-        useIntercomLive.setState({ autoOpen: data.autoOpen });
+        const callsJson = JSON.stringify(data.calls);
+        if (callsJson !== lastCalls) {
+          lastCalls = callsJson;
+          setCalls(data.calls);
+        }
+        // The clock only matters while a call is on screen.
+        if (data.calls.length > 0) setNow(data.now);
+        const autoOpenJson = JSON.stringify(data.autoOpen);
+        if (autoOpenJson !== lastAutoOpen) {
+          lastAutoOpen = autoOpenJson;
+          useIntercomLive.setState({ autoOpen: data.autoOpen });
+        }
       } catch {
         /* transient hiccup — retry next tick */
       }
     }
-    poll();
-    const id = window.setInterval(poll, POLL_MS);
+    // A timeout chain, not setInterval: a slow reply never stacks a second poll.
+    async function loop() {
+      await poll();
+      if (active) timer = window.setTimeout(loop, POLL_MS);
+    }
+    void loop();
     return () => {
       active = false;
-      window.clearInterval(id);
+      window.clearTimeout(timer);
     };
   }, []);
 

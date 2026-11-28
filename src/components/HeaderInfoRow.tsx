@@ -37,8 +37,19 @@ export function HeaderInfoRow() {
         if (!res.ok) return;
         const data = (await res.json()) as Gate & { now: number };
         if (!alive) return;
-        setOffset(data.now - Date.now());
-        setGate({ open: data.open, since: data.since, id: data.id });
+        // Keep the old values unless they really changed: the offset jitters
+        // by a few ms every poll and a fresh object always re-renders, so a
+        // closed gate cost a render every 3 s on every page.
+        const offset = data.now - Date.now();
+        setOffset((prev) => (Math.abs(prev - offset) > 1000 ? offset : prev));
+        setGate((prev) =>
+          prev &&
+          prev.open === data.open &&
+          prev.since === data.since &&
+          prev.id === data.id
+            ? prev
+            : { open: data.open, since: data.since, id: data.id }
+        );
       } catch {
         /* keep the last state */
       }

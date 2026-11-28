@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { MessageSquare, PhoneCall } from "lucide-react";
 import { ApartmentLink, ResidentLink } from "@/components/entity-links";
 import { useIsManager } from "@/components/AuthProvider";
@@ -40,7 +40,6 @@ const TABS_ORDER_KEY = "events";
 
 export function EventsView() {
   const resident = useSelectedResident();
-  const router = useRouter();
   const searchParams = useSearchParams();
   const isManager = useIsManager();
   const { editMode } = useEditMode();
@@ -52,30 +51,24 @@ export function EventsView() {
     () => applyOrder(TABS, savedTabOrder ?? [], (t) => t.value),
     [savedTabOrder]
   );
-  const [tab, setTab] = useState<string>(() => {
-    const initial = searchParams.get("tab");
-    return initial && TAB_VALUES.has(initial) ? initial : "vehicles";
-  });
+  // The active tab lives in the URL only (?tab=…), so it's addressable: the
+  // global car notifier reads ?tab to suppress itself on the cars tab, and
+  // clicking a popup navigates here with ?tab=cars. No local copy — a mirrored
+  // state + sync effect saw the old URL mid-switch and flipped the tab back,
+  // mounting the new tab twice (double fetches) and remounting the old one.
+  const urlTab = searchParams.get("tab");
+  const tab = urlTab && TAB_VALUES.has(urlTab) ? urlTab : "vehicles";
 
-  // Keep the active tab mirrored in the URL so it's addressable: the global
-  // car notifier reads ?tab to suppress itself on the cars tab, and clicking a
-  // popup navigates here with ?tab=cars.
+  // window.history.replaceState updates the URL (and useSearchParams) without
+  // a server round trip, unlike router.replace.
   const selectTab = useCallback(
     (value: string) => {
-      setTab(value);
-      const params = new URLSearchParams(searchParams.toString());
+      const params = new URLSearchParams(window.location.search);
       params.set("tab", value);
-      router.replace(`/events?${params.toString()}`, { scroll: false });
+      window.history.replaceState(null, "", `/events?${params.toString()}`);
     },
-    [router, searchParams]
+    []
   );
-
-  // React to external URL changes (e.g. a notification click while already on
-  // /events) so the tab follows the address bar.
-  useEffect(() => {
-    const urlTab = searchParams.get("tab");
-    if (urlTab && TAB_VALUES.has(urlTab) && urlTab !== tab) setTab(urlTab);
-  }, [searchParams, tab]);
 
   // Fetch the "must call the resident" flag fresh per apartment so the warning
   // banner is never stale (the persisted selection could lag a flag change).

@@ -13,7 +13,29 @@
 
 import { db } from "@/lib/db";
 import { normalizePlate } from "@/lib/plate";
-import type { GuestHost, RecognizedGuest } from "./types";
+import type { GuestHost, GuestVisit, RecognizedGuest } from "./types";
+
+/** The marked host per SLPR entry id, for the entries that have one. */
+export function loadGuestVisits(eventIds: number[]): Map<number, GuestVisit> {
+  const map = new Map<number, GuestVisit>();
+  const ids = eventIds.filter((id) => id > 0);
+  if (ids.length === 0) return map;
+
+  const placeholders = ids.map(() => "?").join(", ");
+  const rows = db
+    .prepare(
+      `SELECT slpr_event_id    AS eventId,
+              resident_id      AS residentId,
+              resident_name    AS residentName,
+              apartment_number AS apartmentNumber
+       FROM guest_visits
+       WHERE slpr_event_id IN (${placeholders})`
+    )
+    .all(...ids) as (GuestVisit & { eventId: number })[];
+
+  for (const { eventId, ...visit } of rows) map.set(eventId, visit);
+  return map;
+}
 
 type ResidentGuestLookupRow = {
   id: number;

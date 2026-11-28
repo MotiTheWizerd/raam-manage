@@ -1,14 +1,17 @@
 "use client";
 
-import { Loader2, UserRoundPlus, X } from "lucide-react";
+import { Circle, CircleCheck, Loader2, UserRoundPlus, X } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import {
   addGuestHost,
   forgetResidentGuest,
   removeGuestHost,
+  setGuestVisit,
+  type GuestVisit,
   type RecognizedGuest,
 } from "@/app/events/cars-actions";
+import { cn } from "@/lib/cn";
 import { useSelectedResident } from "@/components/PreferencesProvider";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -21,18 +24,57 @@ import { DeleteEventButton } from "./DeleteEventButton";
  * field resets when the selected car changes.
  */
 export function GuestHostsCard({
+  eventId,
   plate,
   guest,
+  visit,
   onChanged,
 }: {
+  eventId: number;
   plate: string;
   guest: RecognizedGuest | null;
+  visit: GuestVisit | null;
   onChanged: () => void;
 }) {
   const resident = useSelectedResident();
   const [guestName, setGuestName] = useState("");
   const [pending, setPending] = useState(false);
   const [removingId, setRemovingId] = useState<number | null>(null);
+  const [markingId, setMarkingId] = useState<number | null>(null);
+
+  // A visit marked on a host that was unlinked since — still shown, from the
+  // snapshot, so the record of this entry never silently disappears.
+  const orphanVisit =
+    visit && !guest?.hosts.some((h) => h.residentId === visit.residentId)
+      ? visit
+      : null;
+
+  /** Tap a host to mark this entry as visiting them; tap again to clear. */
+  async function mark(residentId: number) {
+    if (markingId !== null) return;
+    const clearing = visit?.residentId === residentId;
+    setMarkingId(residentId);
+    const result = await setGuestVisit(eventId, plate, clearing ? null : residentId);
+    setMarkingId(null);
+    if (!result.ok) {
+      toast.error(result.error ?? "הסימון נכשל");
+      return;
+    }
+    toast.success(clearing ? "הסימון בוטל" : "סומן לאיזה דייר הגיע");
+    onChanged();
+  }
+
+  async function clearOrphan() {
+    if (markingId !== null) return;
+    setMarkingId(-1);
+    const result = await setGuestVisit(eventId, plate, null);
+    setMarkingId(null);
+    if (!result.ok) {
+      toast.error(result.error ?? "הסימון נכשל");
+      return;
+    }
+    onChanged();
+  }
 
   const alreadyHost =
     !!resident && !!guest?.hosts.some((h) => h.residentId === resident.id);
@@ -88,17 +130,43 @@ export function GuestHostsCard({
               onDeleted={onChanged}
             />
           </div>
+          {guest.hosts.length > 0 && (
+            <div className="mt-1 opacity-60">לאיזה דייר הגיע? לחץ לסימון</div>
+          )}
           {guest.hosts.length > 0 ? (
             <ul className="mt-1 space-y-1">
-              {guest.hosts.map((h) => (
+              {guest.hosts.map((h) => {
+                const marked = visit?.residentId === h.residentId;
+                return (
                 <li
                   key={h.residentId}
                   className="flex items-center justify-between gap-2"
                 >
-                  <span className="opacity-80">
-                    {h.apartmentNumber ? `דירה ${h.apartmentNumber} · ` : ""}
-                    {h.residentName}
-                  </span>
+                  <button
+                    type="button"
+                    onClick={() => mark(h.residentId)}
+                    disabled={markingId !== null}
+                    aria-pressed={marked}
+                    title={marked ? "לחץ לביטול הסימון" : "סמן שהאורח הגיע לדייר זה"}
+                    className={cn(
+                      "flex flex-1 items-center gap-1.5 rounded px-1.5 py-1 text-start transition-colors disabled:opacity-60",
+                      marked
+                        ? "bg-emerald-500/15 font-semibold text-emerald-700 dark:text-emerald-300"
+                        : "opacity-80 hover:bg-black/[0.05] dark:hover:bg-white/[0.06]"
+                    )}
+                  >
+                    {markingId === h.residentId ? (
+                      <Loader2 size={12} className="shrink-0 animate-spin" />
+                    ) : marked ? (
+                      <CircleCheck size={12} className="shrink-0" />
+                    ) : (
+                      <Circle size={12} className="shrink-0 opacity-50" />
+                    )}
+                    <span>
+                      {h.apartmentNumber ? `דירה ${h.apartmentNumber} · ` : ""}
+                      {h.residentName}
+                    </span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => remove(h.residentId)}
@@ -114,12 +182,34 @@ export function GuestHostsCard({
                     )}
                   </button>
                 </li>
-              ))}
+                );
+              })}
             </ul>
           ) : (
             <div className="mt-1 opacity-60">אין דייר מארח</div>
           )}
         </>
+      )}
+
+      {orphanVisit && (
+        <div className="mt-1 flex items-center justify-between gap-2 rounded bg-emerald-500/15 px-1.5 py-1 font-semibold text-emerald-700 dark:text-emerald-300">
+          <span className="flex items-center gap-1.5">
+            <CircleCheck size={12} className="shrink-0" />
+            הגיע אל:{" "}
+            {orphanVisit.apartmentNumber ? `דירה ${orphanVisit.apartmentNumber} · ` : ""}
+            {orphanVisit.residentName}
+          </span>
+          <button
+            type="button"
+            onClick={clearOrphan}
+            disabled={markingId !== null}
+            aria-label="בטל סימון"
+            title="בטל סימון"
+            className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded opacity-60 hover:opacity-100"
+          >
+            <X size={12} />
+          </button>
+        </div>
       )}
 
       <div

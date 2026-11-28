@@ -2,7 +2,7 @@
 
 import { normalizePlate } from "@/lib/plate";
 import { isSlprConfigured, querySlpr } from "@/lib/slpr-mysql";
-import { matchKnownGuests } from "./resident-guests";
+import { loadGuestVisits, matchKnownGuests } from "./resident-guests";
 import { getPlateVisitStats } from "./plate-stats";
 import { parseNullableNumber } from "./slpr-sql";
 import type {
@@ -113,12 +113,16 @@ export async function getRecentCarEvents(
 
   const knownGuests = matchKnownGuests(rows.map((row) => row.LP ?? ""));
   const visitStats = await getPlateVisitStats(rows.map((row) => row.LP ?? ""));
+  const guestVisits = loadGuestVisits(
+    rows.map((row) => parseNullableNumber(row.ID) ?? 0)
+  );
 
   return rows.map((row) => {
     const plate = (row.LP ?? "").trim();
     const agg = visitStats.get(plate) ?? null;
+    const id = parseNullableNumber(row.ID) ?? 0;
     return {
-      id: parseNullableNumber(row.ID) ?? 0,
+      id,
       plate,
       eventTime: row.LOG_DATE ?? "",
       status: row.STATUS ?? "",
@@ -127,6 +131,7 @@ export async function getRecentCarEvents(
       imagePath: row.FILE,
       customerId: parseNullableNumber(row.Customer_Id),
       guest: knownGuests.get(normalizePlate(plate)) ?? null,
+      visit: guestVisits.get(id) ?? null,
       registeredOwner: toRegisteredOwner(row),
       visitStats: agg,
       building: agg && agg.cam3Reads > 0 ? "boutique" : "manhattan",

@@ -11,6 +11,13 @@ export type GuestHost = {
   apartmentNumber: string | null;
 };
 
+/** The host a guest came to on one specific entry (snapshot, never rewritten). */
+export type GuestVisit = {
+  residentId: number | null;
+  residentName: string;
+  apartmentNumber: string | null;
+};
+
 export type RecognizedGuest = {
   id: number;
   guestName: string | null;
@@ -62,6 +69,8 @@ export type SlprCarEventRow = {
   imagePath: string | null;
   customerId: number | null;
   guest: RecognizedGuest | null;
+  /** Which host the lobbyist marked this entry as visiting, if any. */
+  visit: GuestVisit | null;
   registeredOwner: RegisteredOwner | null;
   visitStats: PlateVisitStats | null;
   building: CarBuilding;

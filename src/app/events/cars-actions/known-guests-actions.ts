@@ -40,6 +40,57 @@ export async function addGuestHost(
   return { ok: true };
 }
 
+/**
+ * Mark which host a guest came to on one car entry (`eventId` = the SLPR log
+ * ID). Name + apartment are snapshotted. Pass `residentId = null` to clear.
+ */
+export async function setGuestVisit(
+  eventId: number,
+  carPlate: string,
+  residentId: number | null
+): Promise<GuestHostResult> {
+  const user = await getCurrentUser();
+  if (!user) return { ok: false, error: "אין הרשאה" };
+  if (!Number.isInteger(eventId) || eventId <= 0) {
+    return { ok: false, error: "אירוע לא חוקי" };
+  }
+
+  if (residentId === null) {
+    db.prepare(`DELETE FROM guest_visits WHERE slpr_event_id = ?`).run(eventId);
+    return { ok: true };
+  }
+
+  const resident = db
+    .prepare(
+      `SELECT r.first_name || ' ' || r.last_name AS name, a.number AS apartment
+       FROM residents r
+       LEFT JOIN apartments a ON a.id = r.apartment_id
+       WHERE r.id = ?`
+    )
+    .get(residentId) as { name: string; apartment: string | null } | undefined;
+  if (!resident) return { ok: false, error: "דייר לא חוקי" };
+
+  db.prepare(
+    `INSERT INTO guest_visits
+       (slpr_event_id, car_plate, resident_id, resident_name, apartment_number, lobbyist_name)
+     VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT (slpr_event_id) DO UPDATE SET
+       resident_id      = excluded.resident_id,
+       resident_name    = excluded.resident_name,
+       apartment_number = excluded.apartment_number,
+       lobbyist_name    = excluded.lobbyist_name,
+       created_at       = CURRENT_TIMESTAMP`
+  ).run(
+    eventId,
+    carPlate.trim(),
+    residentId,
+    resident.name.trim(),
+    resident.apartment,
+    user.lobbyist_name?.trim() ?? ""
+  );
+  return { ok: true };
+}
+
 /** Unlink one hosting resident from a guest. The guest itself stays known. */
 export async function removeGuestHost(
   guestId: number,

@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 const DB_PATH = path.join(process.cwd(), "data", "raam.db");
-const SCHEMA_EVOLUTION_VERSION = 16;
+const SCHEMA_EVOLUTION_VERSION = 17;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS zones (
@@ -555,6 +555,22 @@ function applySchemaEvolution(db: Database.Database) {
     CREATE INDEX IF NOT EXISTS idx_resident_guest_hosts_resident
       ON resident_guest_hosts(resident_id);
   `);
+  // v17: which host a guest came to, marked per car entry (the SLPR log ID of
+  // the gate-camera read). Name + apartment are snapshotted so the record never
+  // changes after the fact when hosts are unlinked or residents removed.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS guest_visits (
+      id               INTEGER PRIMARY KEY,
+      slpr_event_id    INTEGER NOT NULL UNIQUE,
+      car_plate        TEXT NOT NULL,
+      resident_id      INTEGER REFERENCES residents(id) ON DELETE SET NULL,
+      resident_name    TEXT NOT NULL,
+      apartment_number TEXT,
+      lobbyist_name    TEXT NOT NULL DEFAULT '',
+      created_at       TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+
   if (!hadHostsTable) {
     db.exec(`
       INSERT OR IGNORE INTO resident_guest_hosts (guest_id, resident_id, created_at)

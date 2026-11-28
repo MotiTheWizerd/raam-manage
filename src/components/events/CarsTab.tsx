@@ -124,6 +124,28 @@ function formatEventTimeWithYear(raw: string): string {
   return `${day}/${month}/${year} ${hour}:${minute}`;
 }
 
+/**
+ * One-line "who is this guest for" text: the host marked for this entry when
+ * there is one, else every linked host.
+ */
+function guestHostLine(row: SlprCarEventRow): string {
+  if (row.visit) {
+    return [
+      "הגיע אל:",
+      row.visit.apartmentNumber ? `דירה ${row.visit.apartmentNumber} ·` : null,
+      row.visit.residentName,
+    ]
+      .filter(Boolean)
+      .join(" ");
+  }
+  return [
+    row.guest?.apartmentNumber ? `דירה ${row.guest.apartmentNumber}` : null,
+    row.guest?.residentName,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
 function DetailRow({ label, value }: { label: string; value: React.ReactNode }) {
   return (
     <div className="grid grid-cols-[4.75rem_1fr] items-center gap-2 text-xs">
@@ -252,14 +274,7 @@ function CarDetails({
           : row.registeredOwner!.apartment) && (
           <span className="text-xs leading-tight opacity-80">
             {row.guest
-              ? [
-                  row.guest.apartmentNumber
-                    ? `דירה ${row.guest.apartmentNumber}`
-                    : null,
-                  row.guest.residentName,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")
+              ? guestHostLine(row)
               : `דירה ${row.registeredOwner!.apartment}`}
           </span>
         )}
@@ -389,9 +404,11 @@ function CarDetails({
       </div>
 
       <GuestHostsCard
-        key={row.plate}
+        key={row.id}
+        eventId={row.id}
         plate={row.plate}
         guest={row.guest}
+        visit={row.visit}
         onChanged={onGuestChanged}
       />
 
@@ -1076,12 +1093,16 @@ export function CarsTab({ onUseForGuest }: CarsTabProps) {
                               <span className="font-medium text-orange-700 dark:text-orange-300">
                                 {row.guest.guestName || "אורח ידוע"}
                               </span>
-                              {row.guest.apartmentNumber && (
-                                <span className="text-[11px] opacity-60">
-                                  דירה {row.guest.apartmentNumber}
-                                  {row.guest.residentName
-                                    ? ` · ${row.guest.residentName}`
-                                    : ""}
+                              {(row.visit || row.guest.apartmentNumber) && (
+                                <span
+                                  className={cn(
+                                    "text-[11px]",
+                                    row.visit
+                                      ? "font-medium text-emerald-700 dark:text-emerald-300"
+                                      : "opacity-60"
+                                  )}
+                                >
+                                  {guestHostLine(row)}
                                 </span>
                               )}
                             </div>

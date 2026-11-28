@@ -3,10 +3,7 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { Loader2, Search } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import {
-  searchResidents,
-  type ResidentSearchResult,
-} from "@/app/renters/actions";
+import type { ResidentSearchResult } from "@/app/renters/actions";
 import { useDebouncedValue } from "@/lib/hooks/useDebouncedValue";
 import { CallPolicyBadge } from "@/components/CallPolicyBadge";
 import { cn } from "@/lib/cn";
@@ -54,11 +51,21 @@ export function SearchBar({ className }: Props) {
     hadResidentRef.current = !!selectedResident;
   }, [selectedResident]);
 
-  // Fire search when debounced query changes
+  // Fire search when debounced query changes. A plain fetch (not a server
+  // action) so it never waits behind the background pollers; a newer query
+  // aborts the older request.
   useEffect(() => {
     if (!hasQuery) return;
     const reqId = ++requestIdRef.current;
-    searchResidents(trimmed)
+    const controller = new AbortController();
+    fetch(`/api/residents/search?q=${encodeURIComponent(trimmed)}`, {
+      signal: controller.signal,
+      cache: "no-store",
+    })
+      .then((res) => {
+        if (!res.ok) throw new Error(`search ${res.status}`);
+        return res.json() as Promise<ResidentSearchResult[]>;
+      })
       .then((rows) => {
         if (reqId !== requestIdRef.current) return;
         setResults(rows);
@@ -69,6 +76,7 @@ export function SearchBar({ className }: Props) {
         if (reqId !== requestIdRef.current) return;
         setLoading(false);
       });
+    return () => controller.abort();
   }, [trimmed, hasQuery]);
 
   // Click-outside closes
@@ -153,6 +161,7 @@ export function SearchBar({ className }: Props) {
             if (v.trim()) {
               setLoading(true);
             } else {
+              requestIdRef.current++; // drop any reply still in flight
               setResults([]);
               setLoading(false);
             }

@@ -128,6 +128,9 @@ async function tick() {
 
 // Idempotent — globalThis guard survives Turbopack HMR so we never stack timers.
 export function startGateWatcher(): void {
+  // Dev (:3001) and prod (:3000) share raam.db — only prod watches, or SLPR
+  // gets polled twice and every guest arrival is processed twice.
+  if (process.env.NODE_ENV !== "production") return;
   if (globalThis.__raamGateWatcher) return;
   globalThis.__raamGateWatcher = true;
 

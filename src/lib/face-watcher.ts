@@ -130,6 +130,9 @@ async function tick(): Promise<void> {
 
 // Idempotent — globalThis guard survives Turbopack HMR so we never stack timers.
 export function startFaceWatcher(): void {
+  // Dev (:3001) and prod (:3000) share raam.db — only prod watches, or every
+  // face event is drained into the entry log twice.
+  if (process.env.NODE_ENV !== "production") return;
   if (globalThis.__raamFaceWatcher) return;
   globalThis.__raamFaceWatcher = true;
 

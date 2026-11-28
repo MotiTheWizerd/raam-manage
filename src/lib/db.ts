@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 const DB_PATH = path.join(process.cwd(), "data", "raam.db");
-const SCHEMA_EVOLUTION_VERSION = 15;
+const SCHEMA_EVOLUTION_VERSION = 16;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS zones (
@@ -532,6 +532,37 @@ function applySchemaEvolution(db: Database.Database) {
   }
 
   ensureColumn(db, "resident_guests", "auto_open", "INTEGER NOT NULL DEFAULT 0");
+
+  // v16: a guest plate can visit several residents. Hosts live in their own
+  // link table; resident_guests.resident_id is kept only as the legacy first
+  // host and is no longer read. Backfill copies each old single link once —
+  // only when the table is first created, so a host removed later stays removed.
+  const hadHostsTable = Boolean(
+    db
+      .prepare(
+        `SELECT 1 FROM sqlite_master WHERE type='table' AND name='resident_guest_hosts'`
+      )
+      .get()
+  );
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS resident_guest_hosts (
+      id          INTEGER PRIMARY KEY,
+      guest_id    INTEGER NOT NULL REFERENCES resident_guests(id) ON DELETE CASCADE,
+      resident_id INTEGER NOT NULL REFERENCES residents(id) ON DELETE CASCADE,
+      created_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE (guest_id, resident_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_resident_guest_hosts_resident
+      ON resident_guest_hosts(resident_id);
+  `);
+  if (!hadHostsTable) {
+    db.exec(`
+      INSERT OR IGNORE INTO resident_guest_hosts (guest_id, resident_id, created_at)
+        SELECT id, resident_id, created_at FROM resident_guests
+         WHERE resident_id IS NOT NULL;
+    `);
+  }
+
   ensureColumn(db, "gate_events", "source", "TEXT NOT NULL DEFAULT 'manual'");
   ensureColumn(db, "gate_events", "plate", "TEXT");
 

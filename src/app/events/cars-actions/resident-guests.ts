@@ -4,23 +4,68 @@
  * the SLPR side never joins to SQLite, it matches in the application layer via
  * `matchKnownGuests`.
  *
+ * A guest plate can visit several residents: the hosts live in
+ * `resident_guest_hosts`. `resident_guests.resident_id` is legacy and unread.
+ *
  * Plain module (NOT "use server") so the synchronous `matchKnownGuests` helper
  * and the shared SELECT consts can be imported by the SLPR read actions.
  */
 
 import { db } from "@/lib/db";
 import { normalizePlate } from "@/lib/plate";
-import type { RecognizedGuest } from "./types";
+import type { GuestHost, RecognizedGuest } from "./types";
 
 type ResidentGuestLookupRow = {
   id: number;
   plate_key: string;
   guest_name: string | null;
-  resident_id: number | null;
-  apartment_id: number | null;
-  resident_name: string | null;
-  apartment_number: string | null;
 };
+
+type HostRow = GuestHost & { guestId: number };
+
+/** Hosts for a set of guest ids, oldest link first, grouped by guest id. */
+export function loadGuestHosts(guestIds: number[]): Map<number, GuestHost[]> {
+  const map = new Map<number, GuestHost[]>();
+  if (guestIds.length === 0) return map;
+
+  const placeholders = guestIds.map(() => "?").join(", ");
+  const rows = db
+    .prepare(
+      `SELECT
+         h.guest_id                         AS guestId,
+         r.id                               AS residentId,
+         r.first_name || ' ' || r.last_name AS residentName,
+         a.id                               AS apartmentId,
+         a.number                           AS apartmentNumber
+       FROM resident_guest_hosts h
+       JOIN residents r       ON r.id = h.resident_id
+       LEFT JOIN apartments a ON a.id = r.apartment_id
+       WHERE h.guest_id IN (${placeholders})
+       ORDER BY h.id ASC`
+    )
+    .all(...guestIds) as HostRow[];
+
+  for (const { guestId, ...host } of rows) {
+    const list = map.get(guestId) ?? [];
+    list.push(host);
+    map.set(guestId, list);
+  }
+  return map;
+}
+
+/** One-line summaries of a host list, for compact displays. */
+export function summarizeHosts(hosts: GuestHost[]): {
+  residentName: string | null;
+  apartmentNumber: string | null;
+} {
+  const apartments = Array.from(
+    new Set(hosts.map((h) => h.apartmentNumber).filter((n): n is string => !!n))
+  );
+  return {
+    residentName: hosts.map((h) => h.residentName).join(", ") || null,
+    apartmentNumber: apartments.join(", ") || null,
+  };
+}
 
 /**
  * Application-level "join" between the external SLPR camera rows and our local
@@ -38,35 +83,71 @@ export function matchKnownGuests(
   const placeholders = keys.map(() => "?").join(", ");
   const rows = db
     .prepare(
-      `SELECT
-         rg.id,
-         rg.plate_key,
-         rg.guest_name,
-         rg.resident_id,
-         rg.apartment_id,
-         CASE WHEN r.id IS NULL THEN NULL
-              ELSE r.first_name || ' ' || r.last_name
-         END        AS resident_name,
-         a.number    AS apartment_number
+      `SELECT rg.id, rg.plate_key, rg.guest_name
        FROM resident_guests rg
-       LEFT JOIN residents r  ON r.id = rg.resident_id
-       LEFT JOIN apartments a ON a.id = rg.apartment_id
        WHERE rg.plate_key IN (${placeholders})`
     )
     .all(...keys) as ResidentGuestLookupRow[];
 
+  const hostsById = loadGuestHosts(rows.map((row) => row.id));
+
   const map = new Map<string, RecognizedGuest>();
   for (const row of rows) {
+    const hosts = hostsById.get(row.id) ?? [];
     map.set(row.plate_key, {
       id: row.id,
       guestName: row.guest_name?.trim() || null,
-      residentId: row.resident_id,
-      apartmentId: row.apartment_id,
-      residentName: row.resident_name,
-      apartmentNumber: row.apartment_number,
+      hosts,
+      ...summarizeHosts(hosts),
     });
   }
   return map;
+}
+
+/**
+ * Link a plate to a hosting resident, creating the guest on first sight. An
+ * existing guest keeps its name unless it had none. Returns the guest id, or
+ * null for an empty plate.
+ */
+export function linkGuestHost(
+  residentId: number,
+  carPlate: string,
+  guestName: string
+): number | null {
+  const plateKey = normalizePlate(carPlate);
+  if (!plateKey) return null;
+
+  return db.transaction(() => {
+    db.prepare(
+      `INSERT OR IGNORE INTO resident_guests
+         (plate_key, car_plate, guest_name, resident_id, apartment_id)
+       VALUES (?, ?, ?, ?, (SELECT apartment_id FROM residents WHERE id = ?))`
+    ).run(plateKey, carPlate.trim(), guestName, residentId, residentId);
+
+    const guest = db
+      .prepare(`SELECT id, guest_name FROM resident_guests WHERE plate_key = ?`)
+      .get(plateKey) as { id: number; guest_name: string };
+
+    if (!guest.guest_name.trim() && guestName) {
+      db.prepare(
+        `UPDATE resident_guests SET guest_name = ?, updated_at = CURRENT_TIMESTAMP
+         WHERE id = ?`
+      ).run(guestName, guest.id);
+    }
+
+    const linked = db
+      .prepare(
+        `INSERT OR IGNORE INTO resident_guest_hosts (guest_id, resident_id)
+         VALUES (?, ?)`
+      )
+      .run(guest.id, residentId);
+    if (linked.changes > 0) {
+      db.prepare(
+        `UPDATE resident_guests SET updated_at = CURRENT_TIMESTAMP WHERE id = ?`
+      ).run(guest.id);
+    }
+    return guest.id;
+  })();
 }
 
 /** Shared SELECT for the "known guests" management list (page + search). */
@@ -75,18 +156,10 @@ export const KNOWN_GUESTS_SELECT = `
     rg.id,
     rg.car_plate                          AS carPlate,
     rg.guest_name                         AS guestName,
-    rg.resident_id                        AS residentId,
-    rg.apartment_id                       AS apartmentId,
-    CASE WHEN r.id IS NULL THEN NULL
-         ELSE r.first_name || ' ' || r.last_name
-    END                                   AS residentName,
-    a.number                              AS apartmentNumber,
     rg.auto_open                          AS autoOpen,
     rg.created_at                         AS createdAt,
     rg.updated_at                         AS updatedAt
   FROM resident_guests rg
-  LEFT JOIN residents r  ON r.id = rg.resident_id
-  LEFT JOIN apartments a ON a.id = rg.apartment_id
 `;
 
 export const DEFAULT_KNOWN_GUESTS_PAGE_SIZE = 10;

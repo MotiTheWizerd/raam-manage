@@ -17,7 +17,6 @@ import {
 import NextImage from "next/image";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  forgetResidentGuest,
   getCarPassageImages,
   getRecentCarEvents,
   lookupPlate,
@@ -29,7 +28,7 @@ import {
 import { Button } from "@/components/ui/Button";
 import { Gallery } from "@/components/ui/Gallery";
 import { Input } from "@/components/ui/Input";
-import { DeleteEventButton } from "@/components/events/DeleteEventButton";
+import { GuestHostsCard } from "@/components/events/GuestHostsCard";
 import { Pagination } from "@/components/ui/Pagination";
 import { Tabs, type TabItem } from "@/components/ui/Tabs";
 import { cn } from "@/lib/cn";
@@ -175,10 +174,10 @@ function PlateCrop({
 
 function CarDetails({
   row,
-  onForgetGuest,
+  onGuestChanged,
 }: {
   row: SlprCarEventRow | null;
-  onForgetGuest: () => void;
+  onGuestChanged: () => void;
 }) {
   const src = imageUrl(row?.imagePath ?? null);
   const [galleryOpen, setGalleryOpen] = useState(false);
@@ -389,33 +388,12 @@ function CarDetails({
         </div>
       </div>
 
-      {row.guest && (
-        <div className="mb-3 flex items-start justify-between gap-2 rounded-md border border-orange-200 bg-orange-50 px-3 py-2 text-xs dark:border-orange-900 dark:bg-orange-950/30">
-          <div>
-            <div className="font-semibold text-orange-700 dark:text-orange-300">
-              אורח מזוהה: {row.guest.guestName || "אורח ידוע"}
-            </div>
-            {(row.guest.apartmentNumber || row.guest.residentName) && (
-              <div className="mt-0.5 opacity-70">
-                {row.guest.apartmentNumber ? `דירה ${row.guest.apartmentNumber}` : ""}
-                {row.guest.apartmentNumber && row.guest.residentName ? " · " : ""}
-                {row.guest.residentName ?? ""}
-              </div>
-            )}
-          </div>
-          <DeleteEventButton
-            id={row.guest.id}
-            action={forgetResidentGuest}
-            successMessage="האורח הוסר מהזיהוי"
-            confirmTitle="הסרת אורח מזוהה"
-            confirmDescription={`להסיר את "${
-              row.guest.guestName || "האורח"
-            }" מזיהוי לוחית ${row.plate}? הרכב לא יזוהה אוטומטית יותר.`}
-            ariaLabel="הסר אורח מזוהה"
-            onDeleted={onForgetGuest}
-          />
-        </div>
-      )}
+      <GuestHostsCard
+        key={row.plate}
+        plate={row.plate}
+        guest={row.guest}
+        onChanged={onGuestChanged}
+      />
 
       {!row.guest && row.registeredOwner && (
         <div className="mb-3 rounded-md border border-sky-200 bg-sky-50 px-3 py-2 text-xs dark:border-sky-900 dark:bg-sky-950/30">
@@ -1172,7 +1150,7 @@ export function CarsTab({ onUseForGuest }: CarsTabProps) {
           )}
         </div>
 
-        <CarDetails row={selectedRow} onForgetGuest={load} />
+        <CarDetails row={selectedRow} onGuestChanged={load} />
       </div>
       </div>
       )}

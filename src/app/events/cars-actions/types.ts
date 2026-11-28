@@ -3,11 +3,19 @@
  * runtime code — so any module (server or client) can import them freely.
  */
 
+/** One resident a guest plate visits — a plate can have several. */
+export type GuestHost = {
+  residentId: number;
+  residentName: string;
+  apartmentId: number | null;
+  apartmentNumber: string | null;
+};
+
 export type RecognizedGuest = {
   id: number;
   guestName: string | null;
-  residentId: number | null;
-  apartmentId: number | null;
+  hosts: GuestHost[];
+  /** Compact summaries of `hosts` for one-line displays (joined, or null). */
   residentName: string | null;
   apartmentNumber: string | null;
 };
@@ -59,6 +67,8 @@ export type SlprCarEventRow = {
   building: CarBuilding;
 };
 
+export type GuestHostResult = { ok: boolean; error?: string };
+
 export type ForgetGuestState = {
   error?: string;
   errorAt?: number;
@@ -69,10 +79,7 @@ export type KnownGuestRow = {
   id: number;
   carPlate: string;
   guestName: string | null;
-  residentId: number | null;
-  apartmentId: number | null;
-  residentName: string | null;
-  apartmentNumber: string | null;
+  hosts: GuestHost[];
   autoOpen: number;
   createdAt: string;
   updatedAt: string;

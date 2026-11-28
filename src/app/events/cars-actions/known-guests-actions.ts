@@ -1,16 +1,64 @@
 "use server";
 
-import { isManager } from "@/lib/auth";
+import { getCurrentUser, isManager } from "@/lib/auth";
 import { db } from "@/lib/db";
 import {
   DEFAULT_KNOWN_GUESTS_PAGE_SIZE,
   KNOWN_GUESTS_SELECT,
+  linkGuestHost,
+  loadGuestHosts,
 } from "./resident-guests";
 import type {
   ForgetGuestState,
+  GuestHostResult,
   KnownGuestRow,
   PaginatedKnownGuests,
 } from "./types";
+
+/**
+ * Add a hosting resident to a guest plate (the "הוסף כאורח" button in the cars
+ * details panel). Creates the guest if the plate is new; a guest already known
+ * keeps its name. Linking the same resident twice is a no-op.
+ */
+export async function addGuestHost(
+  carPlate: string,
+  residentId: number,
+  guestName: string = ""
+): Promise<GuestHostResult> {
+  if (!(await getCurrentUser())) return { ok: false, error: "אין הרשאה" };
+  if (!Number.isInteger(residentId)) return { ok: false, error: "דייר לא חוקי" };
+
+  try {
+    const id = linkGuestHost(residentId, carPlate, guestName.trim());
+    if (id === null) return { ok: false, error: "מספר רישוי לא חוקי" };
+  } catch (e) {
+    if ((e as { code?: string }).code === "SQLITE_CONSTRAINT_FOREIGNKEY") {
+      return { ok: false, error: "דייר לא חוקי" };
+    }
+    throw e;
+  }
+  return { ok: true };
+}
+
+/** Unlink one hosting resident from a guest. The guest itself stays known. */
+export async function removeGuestHost(
+  guestId: number,
+  residentId: number
+): Promise<GuestHostResult> {
+  if (!(await getCurrentUser())) return { ok: false, error: "אין הרשאה" };
+
+  const result = db
+    .prepare(
+      `DELETE FROM resident_guest_hosts WHERE guest_id = ? AND resident_id = ?`
+    )
+    .run(guestId, residentId);
+  if (result.changes === 0) return { ok: false, error: "הרישום לא נמצא" };
+
+  db.prepare(
+    `UPDATE resident_guests SET updated_at = CURRENT_TIMESTAMP WHERE id = ?`
+  ).run(guestId);
+  return { ok: true };
+}
 
 /** Remove a learned guest so its plate stops being recognized. */
 export async function forgetResidentGuest(
@@ -49,8 +97,13 @@ export async function getKnownGuestsPage(
   const where = q
     ? `WHERE rg.guest_name LIKE ?
           OR rg.car_plate LIKE ?
-          OR a.number LIKE ?
-          OR (r.first_name || ' ' || r.last_name) LIKE ?`
+          OR EXISTS (
+            SELECT 1 FROM resident_guest_hosts h
+            JOIN residents r       ON r.id = h.resident_id
+            LEFT JOIN apartments a ON a.id = r.apartment_id
+            WHERE h.guest_id = rg.id
+              AND (a.number LIKE ? OR (r.first_name || ' ' || r.last_name) LIKE ?)
+          )`
     : "";
   const whereParams = q ? [like, like, like, like] : [];
 
@@ -59,8 +112,6 @@ export async function getKnownGuestsPage(
       .prepare(
         `SELECT COUNT(*) AS count
          FROM resident_guests rg
-         LEFT JOIN residents r  ON r.id = rg.resident_id
-         LEFT JOIN apartments a ON a.id = rg.apartment_id
          ${where}`
       )
       .get(...whereParams) as { count: number }
@@ -77,9 +128,15 @@ export async function getKnownGuestsPage(
        ORDER BY rg.updated_at DESC, rg.id DESC
        LIMIT ? OFFSET ?`
     )
-    .all(...whereParams, safePageSize, offset) as KnownGuestRow[];
+    .all(...whereParams, safePageSize, offset) as Omit<KnownGuestRow, "hosts">[];
 
-  return { rows, page: safePage, pageSize: safePageSize, total, totalPages };
+  const hostsById = loadGuestHosts(rows.map((row) => row.id));
+  const withHosts: KnownGuestRow[] = rows.map((row) => ({
+    ...row,
+    hosts: hostsById.get(row.id) ?? [],
+  }));
+
+  return { rows: withHosts, page: safePage, pageSize: safePageSize, total, totalPages };
 }
 
 /**

@@ -151,8 +151,7 @@ export function KnownGuestsTab() {
                 <tr className="border-b border-black/10 dark:border-white/10 opacity-70">
                   <th className="px-4 py-2.5 font-medium text-start">מספר רישוי</th>
                   <th className="px-4 py-2.5 font-medium text-start">שם האורח</th>
-                  <th className="px-4 py-2.5 font-medium text-start">דירה</th>
-                  <th className="px-4 py-2.5 font-medium text-start">דייר מארח</th>
+                  <th className="px-4 py-2.5 font-medium text-start">דיירים מארחים</th>
                   <th className="px-4 py-2.5 font-medium text-start">נלמד בתאריך</th>
                   {isManager && (
                     <th className="px-4 py-2.5 font-medium text-center">פתיחה אוטומטית</th>
@@ -176,29 +175,26 @@ export function KnownGuestsTab() {
                       </span>
                     </td>
                     <td className="px-4 py-3 opacity-80">
-                      {r.apartmentNumber ? (
-                        r.apartmentId ? (
-                          <ApartmentLink id={r.apartmentId} isNewTab>
-                            דירה {r.apartmentNumber}
-                          </ApartmentLink>
-                        ) : (
-                          <>דירה {r.apartmentNumber}</>
-                        )
-                      ) : (
+                      {r.hosts.length === 0 ? (
                         "—"
-                      )}
-                    </td>
-                    <td className="px-4 py-3 opacity-80">
-                      {r.residentName ? (
-                        r.residentId ? (
-                          <ResidentLink id={r.residentId} isNewTab>
-                            {r.residentName}
-                          </ResidentLink>
-                        ) : (
-                          r.residentName
-                        )
                       ) : (
-                        "—"
+                        <ul className="space-y-0.5">
+                          {r.hosts.map((h) => (
+                            <li key={h.residentId}>
+                              {h.apartmentNumber && h.apartmentId && (
+                                <>
+                                  <ApartmentLink id={h.apartmentId} isNewTab>
+                                    דירה {h.apartmentNumber}
+                                  </ApartmentLink>
+                                  {" · "}
+                                </>
+                              )}
+                              <ResidentLink id={h.residentId} isNewTab>
+                                {h.residentName}
+                              </ResidentLink>
+                            </li>
+                          ))}
+                        </ul>
                       )}
                     </td>
                     <td className="px-4 py-3 whitespace-nowrap text-xs opacity-70">

@@ -18,10 +18,10 @@ import NextImage from "next/image";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   getCarPassageImages,
-  getRecentCarEvents,
   lookupPlate,
   type CarBuilding,
   type CarPassageImage,
+  type LatestCarEvent,
   type PlateLookupResult,
   type SlprCarEventRow,
 } from "@/app/events/cars-actions";
@@ -32,8 +32,12 @@ import { GuestHostsCard } from "@/components/events/GuestHostsCard";
 import { Pagination } from "@/components/ui/Pagination";
 import { Tabs, type TabItem } from "@/components/ui/Tabs";
 import { cn } from "@/lib/cn";
+import { usePolling } from "@/lib/hooks/usePolling";
 
 const AUTO_REFRESH_MS = 10000;
+// Pull the full feed at least this often even with no new car (guest edits
+// made on another screen, the gate watcher's default host mark).
+const FULL_REFRESH_MS = 60_000;
 const PAGE_SIZE = 10;
 // How long the lobbyist's own pick / panel work holds off auto-follow.
 const PIN_MS = 3 * 60_000;
@@ -771,10 +775,23 @@ export function CarsTab({ onUseForGuest }: CarsTabProps) {
     if (page > totalPages) setPage(totalPages);
   }, [page, totalPages]);
 
-  const load = useCallback(async () => {
+  // `force` = always pull the full feed (refresh button, after a guest change).
+  // Otherwise a tick first asks the cheap, server-cached "newest car" read and
+  // skips the full ~1,000-row feed when nothing new arrived — with a full pull
+  // at least every FULL_REFRESH_MS to pick up guest edits made elsewhere.
+  const lastFullLoadRef = useRef(0);
+  const load = useCallback(async (force = false) => {
     try {
       setError(null);
-      const result = await getRecentCarEvents(3);
+      if (!force && Date.now() - lastFullLoadRef.current < FULL_REFRESH_MS) {
+        const head = await fetch("/api/cars/latest", { cache: "no-store" });
+        const latest = head.ok ? ((await head.json()) as LatestCarEvent | null) : null;
+        if (latest && latest.id === lastTopIdRef.current) return;
+      }
+      const res = await fetch("/api/cars/feed?days=3", { cache: "no-store" });
+      if (!res.ok) throw new Error("טעינת הרכבים נכשלה");
+      const result = (await res.json()) as SlprCarEventRow[];
+      lastFullLoadRef.current = Date.now();
       setRows(result);
       const newestId = result[0]?.id ?? null;
       const isNewCar = newestId !== null && newestId !== lastTopIdRef.current;
@@ -855,22 +872,13 @@ export function CarsTab({ onUseForGuest }: CarsTabProps) {
     setLookupError(null);
   }, []);
 
-  useEffect(() => {
-    let active = true;
-
-    async function loadIfActive() {
-      if (!active) return;
-      await load();
-    }
-
-    loadIfActive();
-    const intervalId = window.setInterval(loadIfActive, AUTO_REFRESH_MS);
-
-    return () => {
-      active = false;
-      window.clearInterval(intervalId);
-    };
-  }, [load]);
+  // Live feed: only while the history sub-tab is open and the browser tab is
+  // visible; coming back to either refreshes at once.
+  usePolling(() => load(), AUTO_REFRESH_MS, {
+    pauseWhenHidden: true,
+    enabled: subTab === "history",
+  });
+  const reloadFeed = useCallback(() => load(true), [load]);
 
   return (
     <div className="space-y-4">
@@ -1001,7 +1009,7 @@ export function CarsTab({ onUseForGuest }: CarsTabProps) {
             size="sm"
             onClick={() => {
               setLoading(true);
-              load();
+              void reloadFeed();
             }}
             disabled={loading}
           >
@@ -1215,7 +1223,7 @@ export function CarsTab({ onUseForGuest }: CarsTabProps) {
           )}
         </div>
 
-        <CarDetails row={selectedRow} onGuestChanged={load} onInteract={pinSelection} />
+        <CarDetails row={selectedRow} onGuestChanged={reloadFeed} onInteract={pinSelection} />
       </div>
       </div>
       )}

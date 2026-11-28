@@ -91,12 +91,15 @@ export async function getPlateVisitStats(
     }
 
     // Cache every requested plate (even ones with no row, so we don't re-query
-    // them) and add them to the result.
+    // them) and add them to the result. Each entry's age starts at a random
+    // 0-50% of the TTL: plates cached together (the first load, ~700 of them)
+    // then expire spread over minutes, instead of all at once into one ~2.4 s
+    // query every 5 minutes.
     for (const lp of stale) {
       const agg =
         fetched.get(lp) ??
         { visits: 0, firstSeen: "", lastSeen: "", cam3Reads: 0 };
-      statsCache.set(lp, { agg, at: now });
+      statsCache.set(lp, { agg, at: now - Math.random() * STATS_TTL_MS * 0.5 });
       map.set(lp, agg);
     }
   }

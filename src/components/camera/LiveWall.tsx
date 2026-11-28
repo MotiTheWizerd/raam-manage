@@ -37,21 +37,34 @@ export function LiveWallProvider({ hd, children }: { hd: boolean; children: Reac
   const subs = useRef(new Map<string, { hd: boolean; draw: Draw }>());
   // "id,id:hd,..." — what the open request carries; a change reopens it.
   const [cams, setCams] = useState("");
+  // The entries the open request carries, to tell a removal from an addition.
+  const open = useRef(new Set<string>());
 
-  const wall = useMemo<LiveWall>(
-    () => ({
+  const wall = useMemo<LiveWall>(() => {
+    // Reopen only when a tile needs a stream the open request lacks (a new
+    // camera, or a camera switching to HD). A tile leaving keeps the request:
+    // reopening restarts EVERY camera and stalls the whole wall, so its frames
+    // are just dropped — until the unused streams outnumber the used ones.
+    const sync = () => {
+      const wanted = camEntries(subs.current);
+      const covered = wanted.every((e) => open.current.has(e));
+      const unused = [...open.current].filter((e) => !wanted.includes(e)).length;
+      if (covered && unused <= wanted.length) return;
+      open.current = new Set(wanted);
+      setCams(wanted.join(","));
+    };
+    return {
       hd,
       subscribe(camId, camHd, draw) {
         subs.current.set(camId, { hd: camHd, draw });
-        setCams(camList(subs.current));
+        sync();
         return () => {
           if (subs.current.get(camId)?.draw === draw) subs.current.delete(camId);
-          setCams(camList(subs.current));
+          sync();
         };
       },
-    }),
-    [hd]
-  );
+    };
+  }, [hd]);
 
   useEffect(() => {
     if (!cams) return;
@@ -85,6 +98,8 @@ export function LiveWallProvider({ hd, children }: { hd: boolean; children: Reac
       }
     };
     const deliver = (cam: string, jpeg: Uint8Array<ArrayBuffer>) => {
+      // A tile that left while the request stayed open — don't even decode.
+      if (!subs.current.has(cam)) return;
       const blob = new Blob([jpeg], { type: "image/jpeg" });
       const n = ++frameNo;
       if ((inFlight.get(cam) ?? 0) >= DECODES_PER_TILE) pending.set(cam, { blob, n });
@@ -116,11 +131,8 @@ export function LiveWallProvider({ hd, children }: { hd: boolean; children: Reac
   return <LiveWallContext.Provider value={wall}>{children}</LiveWallContext.Provider>;
 }
 
-function camList(subs: Map<string, { hd: boolean }>): string {
-  return [...subs]
-    .map(([id, s]) => (s.hd ? `${id}:hd` : id))
-    .sort()
-    .join(",");
+function camEntries(subs: Map<string, { hd: boolean }>): string[] {
+  return [...subs].map(([id, s]) => (s.hd ? `${id}:hd` : id)).sort();
 }
 
 // Splits the /api/live-wall body ("<cam> <bytes>\n" + JPEG, repeated) into frames.

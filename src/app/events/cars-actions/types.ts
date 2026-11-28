@@ -16,6 +16,8 @@ export type GuestVisit = {
   residentId: number | null;
   residentName: string;
   apartmentNumber: string | null;
+  /** True when set automatically to the first host on arrival, not by a tap. */
+  isDefault: boolean;
 };
 
 export type RecognizedGuest = {

@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 const DB_PATH = path.join(process.cwd(), "data", "raam.db");
-const SCHEMA_EVOLUTION_VERSION = 17;
+const SCHEMA_EVOLUTION_VERSION = 18;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS zones (
@@ -570,6 +570,9 @@ function applySchemaEvolution(db: Database.Database) {
       created_at       TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
   `);
+  // v18: 1 = the gate watcher marked the first host on arrival; a lobbyist's
+  // tap overwrites it with 0.
+  ensureColumn(db, "guest_visits", "is_default", "INTEGER NOT NULL DEFAULT 0");
 
   if (!hadHostsTable) {
     db.exec(`

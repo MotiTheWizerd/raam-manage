@@ -79,6 +79,7 @@ export async function setGuestVisit(
        resident_name    = excluded.resident_name,
        apartment_number = excluded.apartment_number,
        lobbyist_name    = excluded.lobbyist_name,
+       is_default       = 0,
        created_at       = CURRENT_TIMESTAMP`
   ).run(
     eventId,

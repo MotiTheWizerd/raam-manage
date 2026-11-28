@@ -4,9 +4,11 @@ import { db } from "./db";
 import { fireGate, GATES } from "./gates";
 import { normalizePlate } from "./plate";
 import { isSlprConfigured, querySlpr } from "./slpr-mysql";
+import { markDefaultGuestVisit } from "@/app/events/cars-actions/resident-guests";
 
 // Auto-opens the gate for explicitly-approved guest cars (resident_guests with
 // auto_open = 1) when their plate is seen at the entrance — no lobbyist needed.
+// Also marks every known guest's entry as visiting their first host (default).
 //
 // SHADOW MODE: while true the watcher only *logs* what it WOULD open and never
 // actually fires the gate. Flip to false to go live after verifying it catches
@@ -79,6 +81,14 @@ async function tick() {
     const plate = (row.LP ?? "").trim();
     const key = normalizePlate(plate);
     if (!key) continue;
+
+    // A known guest arriving: mark this entry as visiting their first host by
+    // default; the lobbyist can re-pick in the cars details panel.
+    try {
+      markDefaultGuestVisit(Number(row.ID) || 0, plate);
+    } catch (e) {
+      console.error("[gate-watcher] default guest visit failed:", e);
+    }
 
     const guest = db
       .prepare(

@@ -165,6 +165,11 @@ export function GuestHostsCard({
                     <span>
                       {h.apartmentNumber ? `דירה ${h.apartmentNumber} · ` : ""}
                       {h.residentName}
+                      {marked && visit?.isDefault && (
+                        <span className="ms-1 font-normal opacity-70">
+                          (ברירת מחדל)
+                        </span>
+                      )}
                     </span>
                   </button>
                   <button

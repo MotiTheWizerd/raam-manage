@@ -27,14 +27,44 @@ export function loadGuestVisits(eventIds: number[]): Map<number, GuestVisit> {
       `SELECT slpr_event_id    AS eventId,
               resident_id      AS residentId,
               resident_name    AS residentName,
-              apartment_number AS apartmentNumber
+              apartment_number AS apartmentNumber,
+              is_default       AS isDefault
        FROM guest_visits
        WHERE slpr_event_id IN (${placeholders})`
     )
-    .all(...ids) as (GuestVisit & { eventId: number })[];
+    .all(...ids) as (Omit<GuestVisit, "isDefault"> & {
+    eventId: number;
+    isDefault: number;
+  })[];
 
-  for (const { eventId, ...visit } of rows) map.set(eventId, visit);
+  for (const { eventId, isDefault, ...visit } of rows) {
+    map.set(eventId, { ...visit, isDefault: isDefault === 1 });
+  }
   return map;
+}
+
+/**
+ * On a guest car's arrival, mark the entry as visiting its FIRST host (oldest
+ * link) by default, with a name snapshot. Never overwrites an existing mark and
+ * does nothing for unknown plates or guests without hosts.
+ */
+export function markDefaultGuestVisit(eventId: number, carPlate: string): void {
+  const plateKey = normalizePlate(carPlate);
+  if (!plateKey || eventId <= 0) return;
+
+  db.prepare(
+    `INSERT OR IGNORE INTO guest_visits
+       (slpr_event_id, car_plate, resident_id, resident_name, apartment_number,
+        is_default)
+     SELECT ?, ?, r.id, r.first_name || ' ' || r.last_name, a.number, 1
+     FROM resident_guests rg
+     JOIN resident_guest_hosts h ON h.guest_id = rg.id
+     JOIN residents r            ON r.id = h.resident_id
+     LEFT JOIN apartments a      ON a.id = r.apartment_id
+     WHERE rg.plate_key = ?
+     ORDER BY h.id ASC
+     LIMIT 1`
+  ).run(eventId, carPlate.trim(), plateKey);
 }
 
 type ResidentGuestLookupRow = {

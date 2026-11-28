@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { Download, Pencil, Printer, Search, X } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useCallback, useDeferredValue, useMemo, useState } from "react";
 import { useIsManager } from "@/components/AuthProvider";
 import { DirectoryRowEditor } from "@/components/directory/DirectoryRowEditor";
 import { LobbyistRowEditor } from "@/components/directory/LobbyistRowEditor";
@@ -58,23 +58,33 @@ type Props = {
   rows: DirectoryRow[];
 };
 
+// Module-level so it is the same function every render (SheetTable is memoised).
+const rowKey = (r: DirectoryRow) => r.apartment_id;
+
 export function DirectoryTable({ rows }: Props) {
   const [query, setQuery] = useState("");
+  // The input renders `query` immediately; the table filters on this lagging
+  // copy in a background (interruptible) render, so typing never waits for
+  // the ~120-row table to re-render.
+  const deferredQuery = useDeferredValue(query);
   const [sortKey, setSortKey] = useState<SortKey>("apartment");
   const [sortDir, setSortDir] = useState<SheetSortDir>("asc");
   const [exporting, setExporting] = useState(false);
   const [editing, setEditing] = useState<DirectoryRow | null>(null);
   const isManager = useIsManager();
 
-  function toggleSort(key: string) {
-    const k = key as SortKey;
-    if (sortKey === k) {
-      setSortDir((d) => (d === "asc" ? "desc" : "asc"));
-    } else {
-      setSortKey(k);
-      setSortDir("asc");
-    }
-  }
+  const toggleSort = useCallback(
+    (key: string) => {
+      const k = key as SortKey;
+      if (sortKey === k) {
+        setSortDir((d) => (d === "asc" ? "desc" : "asc"));
+      } else {
+        setSortKey(k);
+        setSortDir("asc");
+      }
+    },
+    [sortKey]
+  );
 
   // One searchable blob per row covering EVERY column (apartment, zone, floor,
   // owners, occupants, parking, storage, po-boxes, phone name/number/label,
@@ -108,7 +118,7 @@ export function DirectoryTable({ rows }: Props) {
   }, [rows]);
 
   const visible = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = deferredQuery.trim().toLowerCase();
     const qDigits = q.replace(/\D/g, "");
     const filtered = rows.filter((r) => {
       if (!q) return true;
@@ -134,9 +144,11 @@ export function DirectoryTable({ rows }: Props) {
     });
 
     return sorted;
-  }, [rows, query, sortKey, sortDir, haystacks]);
+  }, [rows, deferredQuery, sortKey, sortDir, haystacks]);
 
-  const columns: SheetColumn<DirectoryRow>[] = [
+  // Built once: the renderers only read the row (and the stable setEditing), so
+  // the same array can be handed to the memoised SheetTable on every render.
+  const columns = useMemo<SheetColumn<DirectoryRow>[]>(() => [
     {
       key: "apartment",
       header: "דירה",
@@ -235,31 +247,30 @@ export function DirectoryTable({ rows }: Props) {
           <span className="opacity-40">—</span>
         ),
     },
-  ];
-
-  // One edit button per row for EVERY staff member. It opens a black-screen
-  // modal: the full tabbed editor for managers, the restricted three-field
-  // editor (contact / notes / keys) for lobbyists.
-  columns.push({
-    key: "actions",
-    header: "",
-    align: "center",
-    width: "3rem",
-    render: (r) => (
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          setEditing(r);
-        }}
-        aria-label={`עריכת דירה ${r.number}`}
-        title="עריכה"
-        className="inline-flex h-7 w-7 items-center justify-center rounded text-zinc-500 transition-colors hover:bg-zinc-200 hover:text-zinc-800"
-      >
-        <Pencil size={14} />
-      </button>
-    ),
-  });
+    // One edit button per row for EVERY staff member. It opens a black-screen
+    // modal: the full tabbed editor for managers, the restricted three-field
+    // editor (contact / notes / keys) for lobbyists.
+    {
+      key: "actions",
+      header: "",
+      align: "center",
+      width: "3rem",
+      render: (r) => (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            setEditing(r);
+          }}
+          aria-label={`עריכת דירה ${r.number}`}
+          title="עריכה"
+          className="inline-flex h-7 w-7 items-center justify-center rounded text-zinc-500 transition-colors hover:bg-zinc-200 hover:text-zinc-800"
+        >
+          <Pencil size={14} />
+        </button>
+      ),
+    },
+  ], []);
 
   async function exportToExcel() {
     if (visible.length === 0) return;
@@ -349,7 +360,7 @@ export function DirectoryTable({ rows }: Props) {
         <SheetTable
           columns={columns}
           rows={visible}
-          rowKey={(r) => r.apartment_id}
+          rowKey={rowKey}
           sortKey={sortKey}
           sortDir={sortDir}
           onSort={toggleSort}

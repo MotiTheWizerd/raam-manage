@@ -1,8 +1,9 @@
 import "server-only";
 
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { cache } from "react";
 import { db } from "./db";
+import { logSession, requestInfo } from "./session-log";
 import {
   SESSION_COOKIE_NAME,
   SESSION_MAX_AGE_SECONDS,
@@ -22,21 +23,54 @@ export type CurrentUser = {
 export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
   const cookieStore = await cookies();
   const raw = cookieStore.get(COOKIE_NAME)?.value;
-  if (!raw) return null;
+  if (!raw) {
+    // An API call/poll (fetch, not a page load) with no session cookie: a tab
+    // that was logged in and lost it. API routes skip the proxy, so log here.
+    // (Page loads without a cookie are logged by the proxy.)
+    const h = await headers();
+    if (h.get("sec-fetch-dest") === "empty") {
+      const info = requestInfo(h, cookieStore.getAll().map((c) => c.name));
+      logSession(
+        "api-no-session",
+        { referer: h.get("referer") ?? undefined, ...info },
+        info.host
+      );
+    }
+    return null;
+  }
 
   const id = parseInt(raw, 10);
-  if (Number.isNaN(id)) return null;
+  const row = Number.isNaN(id)
+    ? undefined
+    : (db
+        .prepare(
+          `SELECT id, lobbyist_name, user_role
+           FROM users
+           WHERE id = ? AND is_active = 1`
+        )
+        .get(id) as CurrentUser | undefined);
 
-  const row = db
-    .prepare(
-      `SELECT id, lobbyist_name, user_role
-       FROM users
-       WHERE id = ? AND is_active = 1`
-    )
-    .get(id) as CurrentUser | undefined;
-
+  if (!row) {
+    // A cookie IS there but doesn't name an active user — the server treats
+    // the request as logged out. Diagnostics, see lib/session-log.ts.
+    const h = await headers();
+    const info = requestInfo(h, cookieStore.getAll().map((c) => c.name));
+    logSession("invalid-session", { cookie: raw, ...info }, `${info.host}|${raw}`);
+  }
   return row ?? null;
 });
+
+/** Log a login / logout with who and from where (see lib/session-log.ts). */
+export async function logAuthEvent(
+  event: string,
+  details: Record<string, unknown>
+): Promise<void> {
+  const [h, cookieStore] = await Promise.all([headers(), cookies()]);
+  logSession(event, {
+    ...details,
+    ...requestInfo(h, cookieStore.getAll().map((c) => c.name)),
+  });
+}
 
 export async function setSessionCookie(userId: number): Promise<void> {
   const cookieStore = await cookies();

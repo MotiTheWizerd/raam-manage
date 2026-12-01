@@ -74,6 +74,12 @@ export function ShiftGuard({ loginAt }: { loginAt: number | null }) {
   const [dismissed, setDismissed] = useState<number | null>(null);
   const firedRef = useRef(false);
   const formRef = useRef<HTMLFormElement>(null);
+  const reasonRef = useRef<HTMLInputElement>(null);
+  // The reason lands in the server's "[session] logout" log line.
+  const submitLogout = (reason: "shift-auto" | "shift-now") => {
+    if (reasonRef.current) reasonRef.current.value = reason;
+    formRef.current?.requestSubmit();
+  };
 
   // Tick every second only inside a changeover window (the countdown). The
   // rest of the day (~93%) sleep until the next window opens — capped at a
@@ -109,7 +115,7 @@ export function ShiftGuard({ loginAt }: { loginAt: number | null }) {
       firedRef.current = true;
       // Same server-action path as the manual logout button (CurrentUserChip):
       // clears the session cookie and redirects to /login.
-      formRef.current?.requestSubmit();
+      submitLogout("shift-auto");
     }
   }, [engaged, remaining]);
 
@@ -119,7 +125,9 @@ export function ShiftGuard({ loginAt }: { loginAt: number | null }) {
 
   return (
     <>
-      <form ref={formRef} action={logout} className="hidden" aria-hidden="true" />
+      <form ref={formRef} action={logout} className="hidden" aria-hidden="true">
+        <input ref={reasonRef} type="hidden" name="reason" defaultValue="shift-auto" />
+      </form>
       <motion.div
         initial={{ x: "-50%", y: -24, opacity: 0 }}
         animate={{ x: "-50%", y: 0, opacity: 1 }}
@@ -148,7 +156,7 @@ export function ShiftGuard({ loginAt }: { loginAt: number | null }) {
             type="button"
             onClick={() => {
               firedRef.current = true;
-              formRef.current?.requestSubmit();
+              submitLogout("shift-now");
             }}
             className="rounded-md bg-white px-2.5 py-1 text-xs font-semibold text-black/80 transition-colors hover:bg-white/90"
           >

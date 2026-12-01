@@ -2,7 +2,12 @@
 
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
-import { clearSessionCookie, setSessionCookie } from "@/lib/auth";
+import {
+  clearSessionCookie,
+  getCurrentUser,
+  logAuthEvent,
+  setSessionCookie,
+} from "@/lib/auth";
 
 export type LoginState = {
   error?: string;
@@ -31,14 +36,24 @@ export async function login(
     .get(id) as { id: number; password: string | null } | undefined;
 
   if (!row || row.password !== password) {
+    await logAuthEvent("login-failed", { user: id });
     return fail("סיסמה שגויה");
   }
 
   await setSessionCookie(row.id);
+  await logAuthEvent("login", { user: row.id });
   redirect("/");
 }
 
-export async function logout(): Promise<void> {
+// `reason` comes from a hidden input: "manual" (the יציאה button), "shift-now"
+// (ShiftGuard's התנתק עכשיו) or "shift-auto" (ShiftGuard's countdown).
+export async function logout(formData?: FormData): Promise<void> {
+  const user = await getCurrentUser();
+  await logAuthEvent("logout", {
+    user: user?.id,
+    name: user?.lobbyist_name,
+    reason: String(formData?.get("reason") ?? "unknown"),
+  });
   await clearSessionCookie();
   redirect("/login");
 }

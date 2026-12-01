@@ -5,6 +5,7 @@ import {
   SESSION_COOKIE_NAME,
   SESSION_MAX_AGE_SECONDS,
 } from "@/lib/session-config";
+import { logSession, requestInfo } from "@/lib/session-log";
 
 export function proxy(request: NextRequest) {
   const session = request.cookies.get(SESSION_COOKIE_NAME);
@@ -12,6 +13,17 @@ export function proxy(request: NextRequest) {
   const isLogin = request.nextUrl.pathname === "/login";
 
   if (!hasSession && !isLogin) {
+    // Diagnostics (see lib/session-log.ts): a browser that WAS logged in and
+    // now arrives without the cookie is what "thrown out" looks like.
+    const info = requestInfo(
+      request.headers,
+      request.cookies.getAll().map((c) => c.name)
+    );
+    logSession(
+      "no-session-redirect",
+      { path: request.nextUrl.pathname, ...info },
+      `${info.host}|${request.nextUrl.pathname}`
+    );
     const url = request.nextUrl.clone();
     url.pathname = "/login";
     url.search = "";

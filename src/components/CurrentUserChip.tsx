@@ -14,6 +14,7 @@ export function CurrentUserChip({ lobbyistName, className }: Props) {
       <UserCog size={16} aria-hidden="true" className="opacity-60 shrink-0" />
       <span className="text-sm font-medium truncate">{lobbyistName}</span>
       <form action={logout} className="contents">
+        <input type="hidden" name="reason" value="manual" />
         <button
           type="submit"
           aria-label="יציאה"
